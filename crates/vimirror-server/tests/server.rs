@@ -15,7 +15,11 @@ struct TestServer {
 
 impl TestServer {
     fn start() -> TestServer {
-        let server = Server::bind(Config::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).unwrap();
+        TestServer::start_with_config(Config::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+    }
+
+    fn start_with_config(config: Config) -> TestServer {
+        let server = Server::bind(config).unwrap();
         let address = server.local_addr().unwrap();
         let shutdown = server.shutdown_handle();
         let thread = std::thread::spawn(move || {
@@ -300,4 +304,59 @@ fn binary_relay_frames_reach_the_peer() {
 
     viewer.close();
     host.close();
+}
+
+#[test]
+fn web_viewer_is_served_and_traversal_is_refused() {
+    let web_dir = std::env::temp_dir().join(format!("vimirror-web-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&web_dir);
+    std::fs::create_dir_all(web_dir.join("scripts")).unwrap();
+    std::fs::write(web_dir.join("index.html"), "<title>ViMirror Web Viewer</title>").unwrap();
+    std::fs::write(web_dir.join("scripts").join("viewer.js"), "viewer();").unwrap();
+    let mut config = Config::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+    config.web_dir = web_dir.clone();
+    let server = TestServer::start_with_config(config);
+
+    let redirect = http_get(server.address, "/viewer?room=ABCD-EFGH");
+    assert!(redirect.starts_with("HTTP/1.1 308"), "redirect response: {redirect}");
+    assert!(redirect.contains("Location: /viewer/?room=ABCD-EFGH"), "redirect response: {redirect}");
+
+    let index = http_get(server.address, "/viewer/");
+    assert!(index.starts_with("HTTP/1.1 200"), "index response: {index}");
+    assert!(index.contains("text/html"), "index response: {index}");
+    assert!(index.contains("ViMirror Web Viewer"), "index response: {index}");
+
+    let script = http_get(server.address, "/viewer/scripts/viewer.js");
+    assert!(script.starts_with("HTTP/1.1 200"), "script response: {script}");
+    assert!(script.contains("viewer();"), "script response: {script}");
+
+    let traversal = http_get(server.address, "/viewer/../Cargo.toml");
+    assert!(traversal.starts_with("HTTP/1.1 404"), "traversal response: {traversal}");
+
+    let origin = format!("http://{}", server.address);
+    let mut viewer = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=viewer&name=Web", Some(&origin)).unwrap();
+    assert!(viewer.recv_text().contains("\"joined\""));
+    viewer.close();
+    drop(server);
+    let _ = std::fs::remove_dir_all(&web_dir);
+}
+
+#[test]
+fn status_needs_the_manager_token() {
+    let mut config = Config::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+    config.status_token = Some("test-token".to_string());
+    let server = TestServer::start_with_config(config);
+
+    let anonymous = http_get(server.address, "/status");
+    assert!(anonymous.starts_with("HTTP/1.1 404"), "anonymous response: {anonymous}");
+
+    let mut stream = TcpStream::connect(server.address).unwrap();
+    stream
+        .write_all(format!("GET /status HTTP/1.1\r\nHost: {}\r\nX-ViMirror-Token: test-token\r\nConnection: close\r\n\r\n", server.address).as_bytes())
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "status response: {response}");
+    assert!(response.contains("\"connections\""), "status response: {response}");
+    assert!(response.contains("\"rooms\""), "status response: {response}");
 }

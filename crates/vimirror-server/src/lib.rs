@@ -3,6 +3,7 @@ pub mod ws;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -28,17 +29,25 @@ const WRITER_TICK: Duration = Duration::from_secs(15);
 const IDLE_TIMEOUT_MS: u64 = 90_000;
 
 pub const USAGE: &str = "\
-vimirror-server - ViMirror WebRTC signaling server
+ViMirror Server - ViMirror WebRTC signaling server
 
 Usage: vimirror-server [--bind <address>] [--port <port>]
+
+Runs the signaling server and serves the web viewer at /viewer.
+Normally started and managed by the ViMirror Manager app.
 
 Options:
   --bind <address>  Address to bind (default: 127.0.0.1)
   --port <port>     Port to bind (default: 8788)
+  --headless        Accepted for compatibility, the server has no window
+  --web-dir <path>  Web viewer folder to serve at /viewer (default: web)
+  --status-token <token>
+                    Enable token protected /status for the manager app
   -h, --help        Show this help
   -V, --version     Show version
 
 Endpoints:
+  GET /viewer
   GET /health
   GET /ws?room=XXXX-XXXX&role=host|viewer&name=<name>
 ";
@@ -71,6 +80,8 @@ pub struct Config {
     pub max_message_bytes: usize,
     pub max_connections: usize,
     pub max_rooms: usize,
+    pub web_dir: PathBuf,
+    pub status_token: Option<String>,
 }
 
 impl Config {
@@ -82,25 +93,35 @@ impl Config {
             max_message_bytes: MAX_MESSAGE_BYTES,
             max_connections: MAX_CONNECTIONS,
             max_rooms: MAX_ROOMS,
+            web_dir: PathBuf::from("web"),
+            status_token: None,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliAction {
-    Run(Config),
+    Run { config: Config, headless: bool },
     Help,
     Version,
 }
 
 pub fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<CliAction, String> {
     let mut config = Config::new(DEFAULT_BIND, DEFAULT_PORT);
+    let mut headless = false;
     let mut args = args.peekable();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(CliAction::Help),
             "-V" | "--version" => return Ok(CliAction::Version),
+            "--headless" => headless = true,
+            "--web-dir" => {
+                config.web_dir = PathBuf::from(next_value(&mut args, "--web-dir")?);
+            }
+            "--status-token" => {
+                config.status_token = Some(next_value(&mut args, "--status-token")?);
+            }
             "--bind" => {
                 let value = next_value(&mut args, "--bind")?;
                 config.bind = parse_bind(&value)?;
@@ -114,6 +135,10 @@ pub fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<CliAction, Stri
                     config.bind = parse_bind(value)?;
                 } else if let Some(value) = arg.strip_prefix("--port=") {
                     config.port = parse_port(value)?;
+                } else if let Some(value) = arg.strip_prefix("--web-dir=") {
+                    config.web_dir = PathBuf::from(value);
+                } else if let Some(value) = arg.strip_prefix("--status-token=") {
+                    config.status_token = Some(value.to_string());
                 } else {
                     return Err(format!("unknown argument: {arg}"));
                 }
@@ -121,7 +146,7 @@ pub fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<CliAction, Stri
         }
     }
 
-    Ok(CliAction::Run(config))
+    Ok(CliAction::Run { config, headless })
 }
 
 fn next_value<I: Iterator<Item = String>>(args: &mut std::iter::Peekable<I>, flag: &str) -> Result<String, String> {
@@ -223,11 +248,49 @@ impl Room {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogEntry {
+    pub elapsed_secs: u64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomSnapshot {
+    pub code: String,
+    pub host: Option<String>,
+    pub viewer: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerSnapshot {
+    pub address: SocketAddr,
+    pub connections: usize,
+    pub rooms: Vec<RoomSnapshot>,
+    pub logs: Vec<LogEntry>,
+}
+
 struct ServerState {
     config: Config,
     rooms: Mutex<HashMap<String, Room>>,
+    logs: Mutex<VecDeque<LogEntry>>,
+    created_at: Instant,
     next_id: AtomicU64,
     connections: AtomicUsize,
+}
+
+const MAX_LOG_ENTRIES: usize = 200;
+
+fn push_log(state: &ServerState, message: String) {
+    eprintln!("[vimirror-server] {message}");
+    let mut logs = state.logs.lock().unwrap();
+    logs.push_back(LogEntry {
+        elapsed_secs: state.created_at.elapsed().as_secs(),
+        message,
+    });
+
+    while logs.len() > MAX_LOG_ENTRIES {
+        logs.pop_front();
+    }
 }
 
 pub struct Server {
@@ -242,6 +305,8 @@ impl Server {
         let state = Arc::new(ServerState {
             config,
             rooms: Mutex::new(HashMap::new()),
+            logs: Mutex::new(VecDeque::new()),
+            created_at: Instant::now(),
             next_id: AtomicU64::new(1),
             connections: AtomicUsize::new(0),
         });
@@ -261,12 +326,23 @@ impl Server {
         Arc::clone(&self.shutdown)
     }
 
+    pub fn handle(&self) -> io::Result<ServerHandle> {
+        Ok(ServerHandle {
+            state: Arc::clone(&self.state),
+            shutdown: Arc::clone(&self.shutdown),
+            address: self.listener.local_addr()?,
+        })
+    }
+
     pub fn run(self) -> io::Result<()> {
         self.listener.set_nonblocking(true)?;
+        push_log(&self.state, format!("listening on http://{} (ws://{}/ws)", self.listener.local_addr()?, self.listener.local_addr()?));
         let mut last_sweep = Instant::now();
 
         loop {
             if self.shutdown.load(Ordering::SeqCst) || ctrl_c_requested() {
+                close_all_peers(&self.state);
+                push_log(&self.state, "stopped".to_string());
                 return Ok(());
             }
 
@@ -281,17 +357,65 @@ impl Server {
                     let spawned = std::thread::Builder::new().name("vimirror-connection".to_string()).spawn(move || handle_connection(stream, state));
 
                     if spawned.is_err() {
-                        eprintln!("[vimirror-server] could not spawn connection thread");
+                        push_log(&self.state, "could not spawn connection thread".to_string());
                     }
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 Err(error) => {
-                    eprintln!("[vimirror-server] accept failed: {error}");
+                    push_log(&self.state, format!("accept failed: {error}"));
                     std::thread::sleep(Duration::from_millis(10));
                 }
             }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct ServerHandle {
+    state: Arc<ServerState>,
+    shutdown: Arc<AtomicBool>,
+    address: SocketAddr,
+}
+
+impl ServerHandle {
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    pub fn shutdown(&self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+    }
+
+    pub fn snapshot(&self) -> ServerSnapshot {
+        let rooms = self.state.rooms.lock().unwrap();
+        let mut room_snapshots: Vec<RoomSnapshot> = rooms
+            .iter()
+            .map(|(code, room)| RoomSnapshot {
+                code: code.clone(),
+                host: room.host.as_ref().map(|peer| peer.name.clone()),
+                viewer: room.viewer.as_ref().map(|peer| peer.name.clone()),
+            })
+            .collect();
+        room_snapshots.sort_by(|left, right| left.code.cmp(&right.code));
+        drop(rooms);
+
+        ServerSnapshot {
+            address: self.address,
+            connections: self.state.connections.load(Ordering::SeqCst),
+            rooms: room_snapshots,
+            logs: self.state.logs.lock().unwrap().iter().cloned().collect(),
+        }
+    }
+}
+
+fn close_all_peers(state: &ServerState) {
+    let rooms = state.rooms.lock().unwrap();
+
+    for room in rooms.values() {
+        for peer in [&room.host, &room.viewer].into_iter().flatten() {
+            let _ = peer.handle.stream.shutdown(Shutdown::Both);
         }
     }
 }
@@ -374,8 +498,14 @@ fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
 
     match path {
         "/health" => write_http_response(&stream, 200, "{\"status\":\"ok\"}"),
+        "/status" => handle_status(&stream, &state, &request),
         "/ws" => handle_websocket(&stream, &state, &request, query),
-        _ => write_http_error(&stream, 404, "not found"),
+        "/" | "/viewer" => write_redirect(&stream, query),
+        "/viewer/" => serve_web_file(&stream, &state.config.web_dir, "index.html"),
+        _ => match path.strip_prefix("/viewer/") {
+            Some(relative) => serve_web_file(&stream, &state.config.web_dir, relative),
+            None => write_http_error(&stream, 404, "not found"),
+        },
     }
 }
 
@@ -451,8 +581,130 @@ fn write_http_response(stream: &TcpStream, status: u16, body: &str) {
     let _ = stream.shutdown(Shutdown::Write);
 }
 
+fn write_redirect(stream: &TcpStream, query: Option<&str>) {
+    let location = match query {
+        Some(query) => format!("/viewer/?{query}"),
+        None => "/viewer/".to_string(),
+    };
+    let response = format!("HTTP/1.1 308 Permanent Redirect\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let mut writer = stream;
+    let _ = writer.write_all(response.as_bytes());
+    let _ = writer.flush();
+    let _ = stream.shutdown(Shutdown::Write);
+}
+
 fn write_http_error(stream: &TcpStream, status: u16, message: &str) {
     write_http_response(stream, status, &error_message(message));
+}
+
+fn handle_status(stream: &TcpStream, state: &Arc<ServerState>, request: &Request) {
+    let authorized = match (&state.config.status_token, request.header("X-ViMirror-Token")) {
+        (Some(expected), Some(actual)) => expected == actual,
+        _ => false,
+    };
+
+    if !authorized {
+        write_http_error(stream, 404, "not found");
+        return;
+    }
+
+    let rooms = state.rooms.lock().unwrap();
+    let mut room_json: Vec<String> = rooms
+        .iter()
+        .map(|(code, room)| {
+            format!(
+                "{{\"code\":\"{}\",\"host\":{},\"viewer\":{}}}",
+                json_escape(code),
+                json_name(room.host.as_ref().map(|peer| peer.name.as_str())),
+                json_name(room.viewer.as_ref().map(|peer| peer.name.as_str()))
+            )
+        })
+        .collect();
+    room_json.sort();
+    drop(rooms);
+    let logs: Vec<String> = state
+        .logs
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|entry| format!("{{\"elapsed_secs\":{},\"message\":\"{}\"}}", entry.elapsed_secs, json_escape(&entry.message)))
+        .collect();
+    let body = format!(
+        "{{\"connections\":{},\"rooms\":[{}],\"logs\":[{}]}}",
+        state.connections.load(Ordering::SeqCst),
+        room_json.join(","),
+        logs.join(",")
+    );
+    write_http_response(stream, 200, &body);
+}
+
+fn json_name(name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!("\"{}\"", json_escape(name)),
+        None => "null".to_string(),
+    }
+}
+
+fn serve_web_file(stream: &TcpStream, web_dir: &Path, relative: &str) {
+    let decoded = match percent_decode(relative) {
+        Some(decoded) => decoded,
+        None => {
+            write_http_error(stream, 400, "invalid path");
+            return;
+        }
+    };
+    let relative_path = Path::new(&decoded);
+    let safe = relative_path.components().all(|component| matches!(component, Component::Normal(_)));
+
+    if !safe || decoded.is_empty() {
+        write_http_error(stream, 404, "not found");
+        return;
+    }
+
+    let root = match web_dir.canonicalize() {
+        Ok(root) => root,
+        Err(_) => {
+            write_http_error(stream, 404, "web viewer is not installed beside the server");
+            return;
+        }
+    };
+    let file = match root.join(relative_path).canonicalize() {
+        Ok(file) if file.starts_with(&root) && file.is_file() => file,
+        _ => {
+            write_http_error(stream, 404, "not found");
+            return;
+        }
+    };
+    let body = match std::fs::read(&file) {
+        Ok(body) => body,
+        Err(_) => {
+            write_http_error(stream, 404, "not found");
+            return;
+        }
+    };
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        content_type(&file),
+        body.len()
+    );
+    let mut writer = stream;
+    let _ = writer.write_all(header.as_bytes());
+    let _ = writer.write_all(&body);
+    let _ = writer.flush();
+    let _ = stream.shutdown(Shutdown::Write);
+}
+
+fn content_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("wasm") => "application/wasm",
+        Some("png") => "image/png",
+        Some("svg") => "image/svg+xml",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    }
 }
 
 fn status_reason(status: u16) -> &'static str {
@@ -467,18 +719,26 @@ fn status_reason(status: u16) -> &'static str {
     }
 }
 
-fn origin_allowed(origin: Option<&str>) -> bool {
+fn origin_allowed(origin: Option<&str>, host: Option<&str>) -> bool {
     match origin {
         None => true,
-        Some(value) => match value.strip_prefix("chrome-extension://") {
-            Some(rest) => !rest.is_empty() && !rest.contains(char::is_whitespace),
-            None => false,
-        },
+        Some(value) => {
+            if let Some(rest) = value.strip_prefix("chrome-extension://") {
+                return !rest.is_empty() && !rest.contains(char::is_whitespace);
+            }
+
+            let authority = value.strip_prefix("http://").or_else(|| value.strip_prefix("https://"));
+
+            match (authority, host) {
+                (Some(authority), Some(host)) => !authority.contains('/') && authority.eq_ignore_ascii_case(host),
+                _ => false,
+            }
+        }
     }
 }
 
 fn handle_websocket(stream: &Arc<TcpStream>, state: &Arc<ServerState>, request: &Request, query: Option<&str>) {
-    if !origin_allowed(request.header("Origin")) {
+    if !origin_allowed(request.header("Origin"), request.header("Host")) {
         write_http_error(stream, 403, "origin not allowed");
         return;
     }
@@ -719,6 +979,7 @@ fn run_peer_session(stream: &Arc<TcpStream>, state: &Arc<ServerState>, join: Joi
     let (id, receiver, sender) = match join_room(state, stream, &join) {
         JoinOutcome::Joined { id, receiver, sender } => (id, receiver, sender),
         JoinOutcome::Refused(message) => {
+            push_log(state, format!("{} {} refused in room {}: {message}", join.role.as_str(), join.name, join.room));
             let mut writer = &**stream;
             let _ = ws::write_frame(&mut writer, ws::OPCODE_TEXT, error_message(message).as_bytes());
             let _ = ws::write_frame(&mut writer, ws::OPCODE_CLOSE, &1008u16.to_be_bytes());
@@ -726,7 +987,7 @@ fn run_peer_session(stream: &Arc<TcpStream>, state: &Arc<ServerState>, join: Joi
         }
     };
 
-    eprintln!("[vimirror-server] {} joined", join.role.as_str());
+    push_log(state, format!("{} {} joined room {}", join.role.as_str(), join.name, join.room));
     let activity = Arc::new(AtomicU64::new(now_millis()));
     let writer_stream = Arc::clone(stream);
     let writer_activity = Arc::clone(&activity);
@@ -758,7 +1019,7 @@ fn run_peer_session(stream: &Arc<TcpStream>, state: &Arc<ServerState>, join: Joi
     };
     read_peer_frames(read_stream, state, &join, &self_handle, &activity);
     leave_room(state, &join.room, join.role, id);
-    eprintln!("[vimirror-server] {} left", join.role.as_str());
+    push_log(state, format!("{} {} left room {}", join.role.as_str(), join.name, join.room));
     drop(sender);
     let _ = writer_thread.join();
 }
@@ -1011,11 +1272,18 @@ mod tests {
     #[test]
     fn parses_default_and_explicit_args() {
         let action = parse_args(Vec::new().into_iter()).unwrap();
-        assert_eq!(action, CliAction::Run(Config::new(DEFAULT_BIND, DEFAULT_PORT)));
+        assert_eq!(
+            action,
+            CliAction::Run {
+                config: Config::new(DEFAULT_BIND, DEFAULT_PORT),
+                headless: false
+            }
+        );
 
         let args = vec!["--bind".to_string(), "0.0.0.0".to_string(), "--port=9000".to_string()];
         match parse_args(args.into_iter()).unwrap() {
-            CliAction::Run(config) => {
+            CliAction::Run { config, headless } => {
+                assert!(!headless);
                 assert_eq!(config.bind, IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)));
                 assert_eq!(config.port, 9000);
             }
@@ -1030,15 +1298,18 @@ mod tests {
         assert!(parse_args(vec!["--bind".to_string()].into_iter()).is_err());
         assert_eq!(parse_args(vec!["--help".to_string()].into_iter()).unwrap(), CliAction::Help);
         assert_eq!(parse_args(vec!["--version".to_string()].into_iter()).unwrap(), CliAction::Version);
+        assert!(matches!(parse_args(vec!["--headless".to_string()].into_iter()).unwrap(), CliAction::Run { headless: true, .. }));
     }
 
     #[test]
     fn origin_rules_allow_extension_and_no_origin_only() {
-        assert!(origin_allowed(None));
-        assert!(origin_allowed(Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop")));
-        assert!(!origin_allowed(Some("https://example.com")));
-        assert!(!origin_allowed(Some("chrome-extension://")));
-        assert!(!origin_allowed(Some("http://127.0.0.1:8788")));
+        assert!(origin_allowed(None, Some("127.0.0.1:8788")));
+        assert!(origin_allowed(Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop"), Some("127.0.0.1:8788")));
+        assert!(origin_allowed(Some("http://127.0.0.1:8788"), Some("127.0.0.1:8788")));
+        assert!(origin_allowed(Some("https://mirror.example.com"), Some("mirror.example.com")));
+        assert!(!origin_allowed(Some("https://example.com"), Some("127.0.0.1:8788")));
+        assert!(!origin_allowed(Some("chrome-extension://"), Some("127.0.0.1:8788")));
+        assert!(!origin_allowed(Some("http://127.0.0.1:8788"), None));
     }
 
     #[test]

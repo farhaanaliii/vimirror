@@ -1,22 +1,23 @@
+use std::env;
 use std::path::PathBuf;
 
 fn main() {
-    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let icon_path = manifest_dir.join("../../assets/app-icon.ico");
-
-    println!("cargo:rerun-if-changed={}", icon_path.display());
-
-    #[cfg(windows)]
-    embed_icon(&icon_path);
+    set_exe_icon();
 }
 
 #[cfg(windows)]
-fn embed_icon(icon_path: &std::path::Path) {
-    if !icon_path.exists() {
-        return;
-    }
+fn set_exe_icon() {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let icon = manifest.join("../../assets/app-icon.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
 
-    let mut resource = winresource::WindowsResource::new();
-    resource.set_icon(&icon_path.to_string_lossy());
-    resource.compile().unwrap();
+    if icon.exists() {
+        winresource::WindowsResource::new().set_icon(icon.to_str().unwrap()).compile().unwrap();
+    }
+}
+
+#[cfg(not(windows))]
+fn set_exe_icon() {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    println!("cargo:rerun-if-changed={}", manifest.join("../../assets/app-icon.ico").display());
 }
