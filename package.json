@@ -1,0 +1,16 @@
+{
+    "author": "Farhan Ali",
+    "description": "Mirror one browser tab to another profile with peer to peer video and approved remote control.",
+    "engines": {
+        "node": ">=18"
+    },
+    "license": "GPL-3.0-only",
+    "name": "vimirror",
+    "private": true,
+    "scripts": {
+        "build": "node scripts/build.mjs",
+        "package": "node scripts/package.mjs"
+    },
+    "type": "module",
+    "version": "0.1.0"
+}
