@@ -4,7 +4,7 @@
 
 # ViMirror
 
-Mirror one browser tab to another browser profile, with approved remote control.
+Mirror one browser tab to another browser profile or a web viewer page, with approved remote control.
 
 [![CI](https://github.com/farhaanaliii/vimirror/actions/workflows/ci.yml/badge.svg)](https://github.com/farhaanaliii/vimirror/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
@@ -13,28 +13,31 @@ Mirror one browser tab to another browser profile, with approved remote control.
 
 </div>
 
-ViMirror shares a single browser tab from a host profile to a viewer profile. Video and control travel peer to peer over WebRTC when the network allows it. A small Rust server introduces the two profiles to each other. If peer to peer is blocked, ViMirror can relay encoded video through that server instead, and the setting can turn that fallback off.
+ViMirror shares a single browser tab from a host profile to a viewer profile. Video and control travel peer to peer over WebRTC when the network allows it. A small Rust server app introduces the two profiles to each other. If peer to peer is blocked, ViMirror can relay encoded video through that server instead, and the setting can turn that fallback off.
 
 The host approves every viewer before any video is sent, can disable control at any time, and can stop sharing instantly. It works between two profiles on one PC, or across machines when the server runs on a VPS behind a TLS reverse proxy.
 
 ## Features
 
 - Mirror one tab, not the whole desktop or browser window.
+- Web viewer page served by the server at `/viewer`, so a plain browser tab can watch and control without the extension. The host still needs the extension to capture.
 - Host approval before a viewer receives any video.
 - Optional remote control: clicks, wheel, and keyboard input from the viewer.
 - Visible sharing indicator on the host tab and in the extension.
 - Short room codes in the form `XXXX-XXXX`, one host and one viewer per room.
 - Peer to peer WebRTC video and control, with a Rust WebSocket signaling server and an optional server relay fallback for blocked networks.
-- Rust core compiled to WebAssembly for input validation and coordinate mapping.
-- No accounts, no cloud service, and no CDN loads at runtime. Bootstrap, Lucide, and jQuery are vendored into the built extension.
+- Shared vanilla JS core module for room codes, input validation, and coordinate mapping.
+- No accounts, no cloud service, and no CDN loads at runtime. Bootstrap and Lucide are vendored into the built extension.
 
 ## Architecture
 
 | Part | Location | Role |
 | --- | --- | --- |
 | Extension | `extension/` | Manifest V3 extension for host and viewer profiles. Captures the host tab, shows the mirror, and injects approved input. |
-| Core | `crates/vimirror-core/` | Rust library compiled to WebAssembly. Validates control input and maps normalized coordinates to host tab pixels. |
-| Server | `crates/vimirror-server/` | Rust signaling server. Pairs one host with one viewer per room and relays WebRTC signaling messages. |
+| Shared core | `extension/scripts/core.js` | Vanilla JS module shared by the extension and web viewer. Room codes, quality presets, coordinate mapping, reconnect backoff, server URL validation, display name cleanup. |
+| Manager | `crates/vimirror-manager/` | GPUI soft glass app that starts and stops the server, shows status, rooms, and logs, opens the web viewer, and extracts the extension zip for browser install. |
+| Server | `crates/vimirror-server/` | Rust signaling server with no window. Pairs one host with one viewer per room, relays WebRTC signaling messages, and serves the web viewer files from the `web` folder beside it. |
+| Web viewer | `web/` | Bootstrap and Lucide viewer page in vanilla JS with the shared core module. Built into `dist/web` and served by the server at `/viewer`. View and control only, never server administration. |
 
 The full wire format, roles, and safety rules are documented in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
@@ -44,20 +47,24 @@ You need the extension in both browser profiles and the server running somewhere
 
 ### Server
 
-Download the server archive for your platform from the [releases page](https://github.com/farhaanaliii/vimirror/releases), unpack it, and run the binary:
+On Windows, download the ViMirror installer from the [releases page](https://github.com/farhaanaliii/vimirror/releases) and run it. It installs ViMirror Manager, the server, the web viewer files, and the extension zip in a `data` folder. On Linux, unpack the tarball or install the deb, then open ViMirror Manager:
 
 ```sh
-./vimirror-server
+./vimirror-manager
 ```
 
-On Windows, run `vimirror-server.exe` instead.
+The manager window shows status, start and stop controls, active rooms, logs, and bind and port settings. The server starts with the manager. Keep the `web` folder and the `data` folder beside the binaries. Use Extract extension in the manager to unpack the browser extension into a folder you choose, then load that folder from your browser extensions page.
 
-By default the server binds to `127.0.0.1:8788`, which is the right choice when both profiles are on the same PC. Binding to another address is an explicit operator choice. For remote use, run the server on a VPS behind a TLS reverse proxy and point the extension at the `wss://` address.
-
-To build the server from source instead:
+By default the server binds to `127.0.0.1:8788`, which is the right choice when both profiles are on the same PC. Binding to another address is an explicit choice in the app settings. For remote use, run the server on a VPS behind a TLS reverse proxy and point the extension at the `wss://` address. Keep the `web` folder beside the server binary there too:
 
 ```sh
-cargo build --release --manifest-path crates/vimirror-server/Cargo.toml
+./vimirror-server --headless --bind 127.0.0.1 --port 8788
+```
+
+To build the manager and server from source instead:
+
+```sh
+cargo build --release -p vimirror-manager -p vimirror-server
 ```
 
 ### Extension
@@ -74,7 +81,7 @@ ViMirror targets Chromium based browsers with Manifest V3 support.
 
 ### Host
 
-1. Start the server.
+1. Open ViMirror Manager. The server starts with it.
 2. Open the tab you want to share and open ViMirror in that profile.
 3. Start sharing. ViMirror shows a room code such as `ABCD-EFGH`.
 4. When the viewer asks to join, approve or reject the request. No video is sent before you approve.
@@ -86,6 +93,10 @@ ViMirror targets Chromium based browsers with Manifest V3 support.
 2. Enter the room code from the host and join.
 3. Wait for the host to approve. The mirrored tab then appears in the viewer.
 4. If the host enabled control, clicks, wheel, and keyboard input in the viewer are sent to the host tab.
+
+### Web viewer
+
+Open `http://127.0.0.1:8788/viewer` in any browser, or the `https://` address of your remote server with `/viewer` at the end. Enter the room code and join. A room link also works: `/viewer?room=ABCD-EFGH&autojoin=1`. The host approves the web viewer by name before any video is sent, exactly like an extension viewer. The web viewer cannot capture or administer the server.
 
 ## Settings
 
@@ -100,7 +111,7 @@ The extension settings page owns the values saved in each profile:
 
 - The host must approve a viewer before any offer is sent, so no tab video leaves the host profile without explicit consent for that viewer.
 - Video and control travel peer to peer over WebRTC when possible. Relay fallback sends encoded video and control through the server without storing them. Use wss:// for a remote server so relay traffic is encrypted in transit.
-- The server binds to `127.0.0.1` by default and logs connections and room events only, never signal payloads.
+- The server binds to `127.0.0.1` by default and shows connection and room events in its app log, never signal payloads.
 - Rooms hold exactly one host and one viewer. A second host or viewer is refused, rooms expire after ten minutes without a peer, and signaling messages are capped at 64 KiB.
 - The extension requests the smallest permission set that can capture a tab, show its pages, store settings, and inject approved input. Input is injected only while sharing is active and control is enabled.
 - Sharing shows a visible indicator, and stopping sharing tears the session down completely.
@@ -109,36 +120,35 @@ Remote control means the viewer can act inside the shared tab as the host. Only 
 
 ## Build and test
 
-Prerequisites: a stable Rust toolchain with the `wasm32-unknown-unknown` target, [wasm-pack](https://rustwasm.github.io/wasm-pack/), and Node.js 18 or newer.
+Prerequisites: a stable Rust toolchain and Node.js 18 or newer.
 
 ```sh
-rustup target add wasm32-unknown-unknown
 node scripts/build.mjs
 node scripts/package.mjs
 ```
 
-`scripts/build.mjs` checks the vendored files, validates the manifest, copies `extension/` to `dist/extension`, and builds the Rust core into `dist/extension/wasm` with wasm-pack. `scripts/package.mjs` zips `dist/extension` into `dist/vimirror-extension.zip` using only the Node.js standard library.
+`scripts/build.mjs` checks the vendored files, validates the manifest, copies `extension/` to `dist/extension` and builds the web viewer into `dist/web` with the same vendored Bootstrap and Lucide plus the shared protocol and core scripts. Source and dev builds stay readable. `node scripts/build.mjs --release` is what the release workflow runs: esbuild bundles and minifies the extension and web viewer JS, with shortened names, and minifies the CSS, in dist only. `scripts/package.mjs` zips `dist/extension` into `dist/vimirror-extension.zip` using only the Node.js standard library. The Windows installer is `installer/vimirror.iss`, built with Inno Setup in the release workflow. `scripts/package-linux.sh <tag>` builds the Linux tarball and deb.
 
 Run the Rust checks the same way CI does:
 
+On Linux the manager app also needs the GPUI system libraries: `libfontconfig-dev`, `libvulkan-dev`, `libwayland-dev`, `libx11-xcb-dev`, `libxkbcommon-x11-dev`, and `libxkbcommon-dev`.
+
 ```sh
-cargo fmt --manifest-path crates/vimirror-core/Cargo.toml -- --check
-cargo fmt --manifest-path crates/vimirror-server/Cargo.toml -- --check
-cargo clippy --manifest-path crates/vimirror-core/Cargo.toml --all-targets -- -D warnings
-cargo clippy --manifest-path crates/vimirror-server/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path crates/vimirror-core/Cargo.toml
-cargo test --manifest-path crates/vimirror-server/Cargo.toml
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test -p vimirror-server
+node --test tests/protocol.test.mjs tests/core.test.mjs
 ```
 
 ## Release
 
 Pushing a `v*` tag, or running the Release workflow manually with a tag, builds and publishes:
 
+- `vimirror-setup-<version>.exe`, the Windows installer with ViMirror Manager, the server, the web viewer files, and the extension zip in a `data` folder.
 - `vimirror-extension-<tag>.zip`, the packaged extension.
-- `vimirror-server-<tag>-linux-x64.tar.gz`, the Linux server binary with this README and the license.
-- `vimirror-server-<tag>-windows-x64.zip`, the Windows server binary with this README and the license.
+- `vimirror-<tag>-linux-x64.tar.gz` and `vimirror-<tag>-linux-x64.deb`, the Linux manager, server, web viewer files, and extension zip.
 
-CI runs on Ubuntu and Windows for every push to `main` and every pull request: format, clippy, and tests for the core and server, a wasm32 check of the core, and a full extension build and package.
+CI runs on Ubuntu and Windows for every push to `main` and every pull request: format, clippy, and Rust tests, Node protocol and core tests, and a full minified release build and package of the extension and web viewer.
 
 ## License
 

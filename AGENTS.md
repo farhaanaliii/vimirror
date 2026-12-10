@@ -1,7 +1,7 @@
 # ViMirror agent rules
 
-- Single repo: MV3 extension, Rust WASM core in `crates/vimirror-core`, Rust signaling server in `crates/vimirror-server`. The local program is called the server, never a helper.
-- Bootstrap 5, Lucide, and jQuery are vendored into the built extension. No CDN loads at runtime.
+- Single repo: MV3 extension, web viewer in `web/`, shared vanilla JS core in `extension/scripts/core.js`, Rust signaling server in `crates/vimirror-server`, GPUI manager app in `crates/vimirror-manager`. The web viewer is view and control only, never server administration. The manager starts and manages the server process and web viewer, and extracts the extension zip from `data/` to a user chosen folder. The server binary itself has no window and never embeds web files, it serves them from the `web` folder on disk. The local program is called the server, never a helper. The manager follows the ViGPUI Soft Glass UI skill. Release builds minify JS and CSS in dist only, source and dev builds stay readable. Anti AI slop UI: real controls only, no decorative filler, verify screenshots at full size before claiming the UI looks right.
+- Bootstrap 5 and Lucide are vendored into the built extension and web viewer. Vanilla JS only, no jQuery, no WASM. No CDN loads at runtime.
 - No em dash character anywhere. Use plain hyphens.
 - Code is self-documenting. Comments only where complex logic cannot explain itself.
 - PascalCase types, snake_case variables and functions where the language allows. Match existing conventions.

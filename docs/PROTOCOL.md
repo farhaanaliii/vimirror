@@ -5,8 +5,8 @@ ViMirror mirrors one browser tab from a host profile to a viewer profile. Video 
 ## Roles
 
 - Host: the profile sharing its active tab. The host creates a room, approves the viewer, and can stop sharing or disable control at any time.
-- Viewer: the profile watching the mirror. The viewer joins with the room code and sends input only after host approval.
-- Server: a small Rust program. On one PC it runs locally and both profiles connect to it. For remote use it can run on a VPS behind a TLS reverse proxy.
+- Viewer: the profile watching the mirror, or the web viewer page served by the server at `/viewer`. The viewer joins with the room code and sends input only after host approval. The web viewer never captures and never administers the server.
+- Server: a small Rust program with no window. On one PC the ViMirror Manager GPUI app starts it and both profiles connect to it. For remote use it can run on a VPS behind a TLS reverse proxy. It serves the web viewer files from the `web` folder beside the binary, or the folder given with `--web-dir`. The web files are never embedded in the binary. The manager reads rooms and logs from a token protected `/status` endpoint, the token is generated per manager run and passed with `--status-token`.
 
 ## Signaling
 
@@ -16,6 +16,8 @@ Both sides open a WebSocket to the server:
 ws://127.0.0.1:8788/ws?room=ABCD-EFGH&role=host&name=PC
 ws://127.0.0.1:8788/ws?room=ABCD-EFGH&role=viewer&name=Laptop
 ```
+
+WebSocket origins are accepted only from the extension, from no origin, or from the same origin as the server itself, which is how the web viewer connects. Other websites cannot open a signaling socket to the server.
 
 Room codes are eight characters from an unambiguous alphabet, shown as `XXXX-XXXX`. A room holds exactly one host and one viewer. A second host or viewer is refused. Rooms expire after ten minutes without a peer, and messages are capped at 64 KiB.
 
@@ -59,7 +61,7 @@ After WebRTC connects, a data channel named `vimirror-control` carries JSON inpu
 {"kind":"control-state","enabled":true}
 ```
 
-Coordinates are normalized to the video frame. The Rust WASM core validates and maps them to host tab pixels. The host extension injects input with the Chrome debugger protocol only while sharing is active and control is enabled.
+Coordinates are normalized to the video frame. The shared JS core module validates and maps them to host tab pixels. The host extension injects input with the Chrome debugger protocol only while sharing is active and control is enabled.
 
 ## Safety rules
 
