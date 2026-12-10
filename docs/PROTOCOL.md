@@ -52,16 +52,22 @@ The host must approve before any offer is sent, so no tab video leaves the host 
 After WebRTC connects, a data channel named `vimirror-control` carries JSON input and session messages:
 
 ```json
-{"kind":"input","event":"click","x":0.5,"y":0.5,"button":0}
+{"kind":"input","event":"mousedown","x":0.5,"y":0.5,"button":2,"buttons":2}
+{"kind":"input","event":"mouseup","x":0.5,"y":0.5,"button":2,"buttons":0}
+{"kind":"input","event":"move","x":0.5,"y":0.5,"buttons":1}
 {"kind":"input","event":"wheel","x":0.5,"y":0.5,"deltaX":0,"deltaY":120}
 {"kind":"input","event":"key","key":"Enter","code":"Enter","down":true}
+{"kind":"clipboard","action":"paste","text":"hello"}
+{"kind":"clipboard","action":"copy"}
+{"kind":"clipboard","action":"cut"}
+{"kind":"clipboard","action":"copy-result","text":"hello"}
 {"kind":"quality","preset":"balanced"}
 {"kind":"ping","at":123456}
 {"kind":"pong","at":123456}
 {"kind":"control-state","enabled":true}
 ```
 
-Coordinates are normalized to the video frame. The shared JS core module validates and maps them to host tab pixels. The host extension injects input with the Chrome debugger protocol only while sharing is active and control is enabled.
+Coordinates are normalized to the video frame. The shared JS core module validates and maps them to host tab pixels. Pointer down and up carry the button (0 left, 1 middle, 2 right, so right-click opens the host context menu) and move carries the pressed-buttons mask for drags. Clipboard paste inserts text into the focused host element, copy and cut return the host selection to the viewer, capped at 32768 characters. The host extension injects input with the Chrome debugger protocol only while sharing is active and control is enabled, clipboard included.
 
 ## Safety rules
 

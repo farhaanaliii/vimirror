@@ -22,7 +22,7 @@ The host approves every viewer before any video is sent, can disable control at 
 - Mirror one tab, not the whole desktop or browser window.
 - Web viewer page served by the server at `/viewer`, so a plain browser tab can watch and control without the extension. The host still needs the extension to capture.
 - Host approval before a viewer receives any video.
-- Optional remote control: clicks, wheel, and keyboard input from the viewer.
+- Optional remote control: left, middle, and right clicks, drag, wheel, keyboard, and clipboard copy, cut, and paste from the viewer.
 - Visible sharing indicator on the host tab and in the extension.
 - Short room codes in the form `XXXX-XXXX`, one host and one viewer per room.
 - Peer to peer WebRTC video and control, with a Rust WebSocket signaling server and an optional server relay fallback for blocked networks.
@@ -92,11 +92,11 @@ ViMirror targets Chromium based browsers with Manifest V3 support.
 1. Open ViMirror in the viewer profile.
 2. Enter the room code from the host and join.
 3. Wait for the host to approve. The mirrored tab then appears in the viewer.
-4. If the host enabled control, clicks, wheel, and keyboard input in the viewer are sent to the host tab.
+4. If the host enabled control, clicks including right-click, drag, wheel, keyboard, and clipboard input in the viewer are sent to the host tab.
 
 ### Web viewer
 
-Open `http://127.0.0.1:8788/viewer` in any browser, or the `https://` address of your remote server with `/viewer` at the end. Enter the room code and join. A room link also works: `/viewer?room=ABCD-EFGH&autojoin=1`. The host approves the web viewer by name before any video is sent, exactly like an extension viewer. The web viewer cannot capture or administer the server.
+Open `http://127.0.0.1:8788/viewer` in any browser, or the `https://` address of your remote server with `/viewer` at the end. Enter the room code and join. A room link also works: `/viewer?room=ABCD-EFGH&autojoin=1`. The host approves the web viewer by name before any video is sent, exactly like an extension viewer. The web viewer cannot capture or administer the server. The mirror fills the page with slim overlay controls that collapse away, plus fullscreen. Inside the mirror, right-click, drag, scroll, and typing go to the host tab. Ctrl+V pastes your clipboard to the host and Ctrl+C copies the host selection back, where browser clipboard permissions allow it, with a clipboard box as the manual fallback.
 
 ## Settings
 
