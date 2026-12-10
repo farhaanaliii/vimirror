@@ -1,5 +1,6 @@
 import { DEFAULT_SETTINGS, loadSession, loadSettings } from "./common.js";
-import { virtualKeyCode } from "./protocol.js";
+import { clipboardText } from "./core.js";
+import { mouseButtonName, mouseButtonsMask, virtualKeyCode } from "./protocol.js";
 
 let session = { role: "idle", status: "idle" };
 let debuggerAttached = false;
@@ -127,15 +128,56 @@ async function stopHost(reason) {
   return session;
 }
 
+async function readHostSelection(cut) {
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: session.tabId },
+    func: shouldCut => {
+      const active = document.activeElement;
+      const editable = active && (active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && typeof active.selectionStart === "number"));
+      const text = editable && active.selectionStart !== active.selectionEnd ? active.value.slice(active.selectionStart, active.selectionEnd) : String(window.getSelection());
+
+      if (shouldCut && text) {
+        document.execCommand("delete");
+      }
+
+      return text;
+    },
+    args: [cut]
+  });
+
+  return clipboardText(results[0].result);
+}
+
+async function dispatchClipboard(event) {
+  const target = { tabId: session.tabId };
+
+  if (event.action === "paste") {
+    await attachDebugger(session.tabId);
+    await chrome.debugger.sendCommand(target, "Input.insertText", { text: clipboardText(event.text) });
+    return { ok: true, clipboard: { kind: "clipboard", action: "paste-result", ok: true } };
+  }
+
+  if (event.action === "copy" || event.action === "cut") {
+    const text = await readHostSelection(event.action === "cut");
+    return { ok: true, clipboard: { kind: "clipboard", action: "copy-result", text } };
+  }
+
+  return { ok: false, error: "unknown clipboard action" };
+}
+
 async function dispatchInput(event) {
   if (session.role !== "host" || !session.controlEnabled || !session.tabId) {
     return { ok: false, error: "control is disabled" };
   }
 
+  if (event.kind === "clipboard") {
+    return dispatchClipboard(event);
+  }
+
   await attachDebugger(session.tabId);
   const target = { tabId: session.tabId };
 
-  if (event.event === "click" || event.event === "dblclick" || event.event === "move" || event.event === "wheel") {
+  if (["click", "dblclick", "mousedown", "mouseup", "move", "wheel"].includes(event.event)) {
     try {
       await measureViewport(session.tabId);
     } catch {
@@ -146,11 +188,14 @@ async function dispatchInput(event) {
     const y = Math.min(Math.max(event.y, 0), 1) * viewport.height;
 
     if (event.event === "move") {
-      await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, buttons: mouseButtonsMask(event.buttons) });
     } else if (event.event === "wheel") {
       await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: event.deltaX, deltaY: event.deltaY });
+    } else if (event.event === "mousedown" || event.event === "mouseup") {
+      const type = event.event === "mousedown" ? "mousePressed" : "mouseReleased";
+      await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type, x, y, button: mouseButtonName(event.button), buttons: mouseButtonsMask(event.buttons), clickCount: 1 });
     } else {
-      const button = event.button === 2 ? "right" : event.button === 1 ? "middle" : "left";
+      const button = mouseButtonName(event.button);
       const clickCount = event.event === "dblclick" ? 2 : 1;
       await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, clickCount });

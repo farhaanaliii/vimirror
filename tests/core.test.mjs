@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { generateRoomCode, mapPoint, normalizeRoomCode, qualityPreset, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl } from "../extension/scripts/core.js";
+import { MAX_CLIPBOARD_CHARS, clipboardText, generateRoomCode, mapPoint, normalizeRoomCode, qualityPreset, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl, wheelDelta } from "../extension/scripts/core.js";
 
 test("generateRoomCode maps entropy to an unambiguous code", () => {
   assert.equal(generateRoomCode([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]), "ABCD-EFGH");
@@ -108,4 +108,16 @@ test("sanitizeDisplayName strips hidden characters and caps length", () => {
   assert.equal([...sanitizeDisplayName("a".repeat(50))].length, 40);
   assert.equal(sanitizeDisplayName("   "), "");
   assert.equal(sanitizeDisplayName(""), "");
+});
+
+test("clipboardText caps shared clipboard payloads", () => {
+  assert.equal(clipboardText("meow"), "meow");
+  assert.equal([...clipboardText("a".repeat(MAX_CLIPBOARD_CHARS + 10))].length, MAX_CLIPBOARD_CHARS);
+});
+
+test("wheelDelta normalizes line and page scrolling", () => {
+  assert.equal(wheelDelta(120, 0, 800), 120);
+  assert.equal(wheelDelta(3, 1, 800), 48);
+  assert.equal(wheelDelta(1, 2, 800), 800);
+  assert.equal(wheelDelta(Number.NaN, 0, 800), 0);
 });

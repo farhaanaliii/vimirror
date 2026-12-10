@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contentRect, formatBitrate, normalizedPoint, serverHealthUrl, signalingUrl, virtualKeyCode } from "../extension/scripts/protocol.js";
+import { contentRect, formatBitrate, mouseButtonName, mouseButtonsMask, normalizedPoint, serverHealthUrl, signalingUrl, virtualKeyCode } from "../extension/scripts/protocol.js";
 
 test("contentRect letterboxes wide video", () => {
   const rect = contentRect(1000, 1000, 1920, 1080);
@@ -36,4 +36,16 @@ test("formatBitrate uses readable units", () => {
   assert.equal(formatBitrate(500), "500 bps");
   assert.equal(formatBitrate(250000), "250 kbps");
   assert.equal(formatBitrate(2500000), "2.50 Mbps");
+});
+
+test("mouseButtonName maps right and middle buttons", () => {
+  assert.equal(mouseButtonName(0), "left");
+  assert.equal(mouseButtonName(1), "middle");
+  assert.equal(mouseButtonName(2), "right");
+});
+
+test("mouseButtonsMask keeps only left right middle bits", () => {
+  assert.equal(mouseButtonsMask(3), 3);
+  assert.equal(mouseButtonsMask(31), 7);
+  assert.equal(mouseButtonsMask(Number.NaN), 0);
 });

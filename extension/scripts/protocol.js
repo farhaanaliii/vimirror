@@ -127,3 +127,20 @@ export function formatBitrate(bitsPerSecond) {
 
   return `${(bitsPerSecond / 1000000).toFixed(2)} Mbps`;
 }
+
+export function mouseButtonName(button) {
+  if (button === 2) {
+    return "right";
+  }
+
+  if (button === 1) {
+    return "middle";
+  }
+
+  return "left";
+}
+
+export function mouseButtonsMask(buttons) {
+  const mask = Number.isFinite(buttons) ? Math.trunc(buttons) : 0;
+  return mask & 7;
+}

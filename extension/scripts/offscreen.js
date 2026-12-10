@@ -92,7 +92,7 @@ async function createOffer() {
   channel.addEventListener("message", async event => {
     const message = JSON.parse(event.data);
 
-    if (message.kind === "input") {
+    if (message.kind === "input" || message.kind === "clipboard") {
       await forwardInput(message);
     } else if (message.kind === "quality") {
       config.settings.quality = message.preset;
@@ -125,8 +125,20 @@ async function createOffer() {
 }
 
 
+function sendToViewer(data) {
+  if (channel && channel.readyState === "open") {
+    channel.send(JSON.stringify(data));
+  } else {
+    sendSignal(data);
+  }
+}
+
 async function forwardInput(message) {
-  await chrome.runtime.sendMessage({ type: "host-input", event: message });
+  const result = await chrome.runtime.sendMessage({ type: "host-input", event: message });
+
+  if (message.kind === "clipboard" && result && result.clipboard) {
+    sendToViewer(result.clipboard);
+  }
 }
 
 function stopRelayFallback() {
@@ -194,7 +206,7 @@ async function handleSignal(data) {
     await peer.addIceCandidate(data.candidate);
   } else if (data.kind === "relay-request") {
     startRelayFallback();
-  } else if (data.kind === "input") {
+  } else if (data.kind === "input" || data.kind === "clipboard") {
     await forwardInput(data);
   } else if (data.kind === "quality") {
     config.settings.quality = data.preset;

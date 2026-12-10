@@ -2,6 +2,7 @@ const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_DISPLAY_NAME_CHARS = 40;
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_CAP_MS = 30000;
+export const MAX_CLIPBOARD_CHARS = 32768;
 
 export function generateRoomCode(entropy) {
   let code = "";
@@ -189,4 +190,24 @@ export function sanitizeDisplayName(name) {
 function isHiddenCharacter(character) {
   const code = character.codePointAt(0);
   return code <= 0x1f || code === 0x7f || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e) || code === 0x2060 || code === 0xfeff;
+}
+
+export function clipboardText(text) {
+  return [...text].slice(0, MAX_CLIPBOARD_CHARS).join("");
+}
+
+export function wheelDelta(delta, mode, pageSize) {
+  if (!Number.isFinite(delta)) {
+    return 0;
+  }
+
+  if (mode === 1) {
+    return delta * 16;
+  }
+
+  if (mode === 2) {
+    return delta * (Number.isFinite(pageSize) && pageSize > 0 ? pageSize : 800);
+  }
+
+  return delta;
 }
