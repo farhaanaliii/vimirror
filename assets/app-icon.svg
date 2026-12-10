@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ViMirror app icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c3a6d8"/>
+      <stop offset="0.55" stop-color="#a9b7e6"/>
+      <stop offset="1" stop-color="#8fc3ec"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <rect x="146" y="66" width="220" height="292" rx="110" fill="url(#glass)" stroke="#ffffff" stroke-width="26"/>
+  <path d="M188 156 L238 98" stroke="#ffffff" stroke-opacity="0.55" stroke-width="18" stroke-linecap="round"/>
+  <path d="M196 196 L256 306 L316 196" fill="none" stroke="#ffffff" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M256 358 L256 402" stroke="#ffffff" stroke-width="24" stroke-linecap="round"/>
+  <path d="M196 424 L316 424" stroke="#ffffff" stroke-width="24" stroke-linecap="round"/>
+  <g fill="#ffffff">
+    <ellipse cx="380" cy="156" rx="27" ry="22" transform="rotate(-18 380 156)"/>
+    <ellipse cx="348" cy="118" rx="13" ry="17" transform="rotate(-24 348 118)"/>
+    <ellipse cx="378" cy="106" rx="13" ry="18" transform="rotate(-6 378 106)"/>
+    <ellipse cx="406" cy="118" rx="13" ry="17" transform="rotate(16 406 118)"/>
+  </g>
+</svg>

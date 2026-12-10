@@ -1,0 +1,70 @@
+# ViMirror protocol
+
+ViMirror mirrors one browser tab from a host profile to a viewer profile. Video and control travel peer to peer over WebRTC when the network allows it. The Rust server introduces the two profiles. If peer to peer is blocked and the viewer allows relay fallback, the host sends encoded video chunks and control messages through the server instead. The server relays them without storing them.
+
+## Roles
+
+- Host: the profile sharing its active tab. The host creates a room, approves the viewer, and can stop sharing or disable control at any time.
+- Viewer: the profile watching the mirror. The viewer joins with the room code and sends input only after host approval.
+- Server: a small Rust program. On one PC it runs locally and both profiles connect to it. For remote use it can run on a VPS behind a TLS reverse proxy.
+
+## Signaling
+
+Both sides open a WebSocket to the server:
+
+```text
+ws://127.0.0.1:8788/ws?room=ABCD-EFGH&role=host&name=PC
+ws://127.0.0.1:8788/ws?room=ABCD-EFGH&role=viewer&name=Laptop
+```
+
+Room codes are eight characters from an unambiguous alphabet, shown as `XXXX-XXXX`. A room holds exactly one host and one viewer. A second host or viewer is refused. Rooms expire after ten minutes without a peer, and messages are capped at 64 KiB.
+
+Server messages are JSON:
+
+```json
+{"type":"joined","role":"host","room":"ABCD-EFGH"}
+{"type":"peer-joined","role":"viewer","name":"Laptop"}
+{"type":"peer-left","role":"viewer"}
+{"type":"signal","data":{}}
+{"type":"error","message":"room is full"}
+```
+
+`signal` payloads are relayed verbatim to the other peer. The extension uses them for the viewer request, host approval or rejection, WebRTC offer, answer, and ICE candidates:
+
+```json
+{"kind":"join-request","name":"Laptop"}
+{"kind":"join-approved"}
+{"kind":"join-rejected"}
+{"kind":"offer","sdp":"..."}
+{"kind":"answer","sdp":"..."}
+{"kind":"ice","candidate":{}}
+{"kind":"relay-request"}
+{"kind":"relay-start","mimeType":"video/webm;codecs=vp8"}
+{"kind":"bye"}
+```
+
+The host must approve before any offer is sent, so no tab video leaves the host profile without explicit consent for that viewer. Relay fallback starts only after that approval and only when WebRTC cannot connect. Binary WebSocket frames carry relay video chunks, capped at 1 MiB per frame. Text signaling stays capped at 64 KiB.
+
+## Control channel
+
+After WebRTC connects, a data channel named `vimirror-control` carries JSON input and session messages:
+
+```json
+{"kind":"input","event":"click","x":0.5,"y":0.5,"button":0}
+{"kind":"input","event":"wheel","x":0.5,"y":0.5,"deltaX":0,"deltaY":120}
+{"kind":"input","event":"key","key":"Enter","code":"Enter","down":true}
+{"kind":"quality","preset":"balanced"}
+{"kind":"ping","at":123456}
+{"kind":"pong","at":123456}
+{"kind":"control-state","enabled":true}
+```
+
+Coordinates are normalized to the video frame. The Rust WASM core validates and maps them to host tab pixels. The host extension injects input with the Chrome debugger protocol only while sharing is active and control is enabled.
+
+## Safety rules
+
+- The server binds to `127.0.0.1` by default. Binding elsewhere is an explicit operator choice.
+- The server logs connections and room events only, never signal payloads.
+- The extension requests the smallest permission set that can capture a tab, show its pages, store settings, and inject approved input.
+- Sharing shows a visible indicator on the host tab and in the extension.
+- Stopping sharing closes the peer connection, the data channel, the capture stream, and the debugger session.
