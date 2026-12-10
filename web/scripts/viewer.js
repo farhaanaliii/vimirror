@@ -1,13 +1,22 @@
 import { contentRect, formatBitrate, modifierMask, normalizedPoint, signalingUrl } from "./protocol.js";
-import { normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl } from "./core.js";
+import { clipboardText, normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl, wheelDelta } from "./core.js";
 
 const el = id => document.getElementById(id);
 let viewer = { socket: null, peer: null, channel: null, room: "", status: "idle", reconnectAttempt: 0, reconnectTimer: null, statsTimer: null, lastBytes: 0, lastStatsAt: 0, pingTimer: null };
 window.__vimirrorViewer = viewer;
 let relay = { active: false, mediaSource: null, sourceBuffer: null, queue: [], bytes: 0, objectUrl: "" };
 
+let noticeTimer = null;
+
 function showError(error) {
   el("error").classList.remove("d-none"); el("error").textContent = error;
+}
+
+function showNotice(text) {
+  el("notice").classList.remove("d-none");
+  el("notice").textContent = text;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => el("notice").classList.add("d-none"), 4000);
 }
 
 function clearError() {
@@ -60,6 +69,32 @@ function iceServers() {
   return value.split(",").map(url => ({ urls: url.trim() })).filter(server => server.urls);
 }
 
+async function handleClipboardResult(message) {
+  if (message.action === "paste-result") {
+    showNotice("Pasted to host.");
+    return;
+  }
+
+  if (message.action !== "copy-result") {
+    return;
+  }
+
+  el("clipboard-text").value = message.text;
+
+  if (!message.text) {
+    showNotice("Host selection is empty. Select text in the mirror first.");
+    return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(message.text);
+    showNotice("Host selection copied to your clipboard.");
+  } catch {
+    el("clipboard-panel").classList.remove("d-none");
+    showNotice("Browser blocked clipboard write. Copy the text from the clipboard box.");
+  }
+}
+
 function sendSignal(data) {
   if (viewer.socket && viewer.socket.readyState === WebSocket.OPEN) {
     viewer.socket.send(JSON.stringify({ type: "signal", data }));
@@ -78,6 +113,7 @@ function setViewerStatus(status, emptyText) {
   el("join").classList.toggle("d-none", status !== "idle");
   el("leave").classList.toggle("d-none", status === "idle");
   el("reconnect").classList.toggle("d-none", status !== "error");
+  el("join-panel").classList.toggle("d-none", status !== "idle" && status !== "error");
 }
 
 function closeViewerPeer() {
@@ -239,6 +275,8 @@ async function handleOffer(sdp) {
         el("control-state").className = message.enabled ? "badge text-bg-success" : "badge text-bg-secondary";
       } else if (message.kind === "pong") {
         el("latency").textContent = `${Date.now() - message.at} ms control latency`;
+      } else if (message.kind === "clipboard") {
+        handleClipboardResult(message);
       }
     });
 
@@ -333,6 +371,8 @@ async function joinViewer(room) {
         el("control-state").className = data.enabled ? "badge text-bg-success" : "badge text-bg-secondary";
       } else if (data.kind === "pong") {
         el("latency").textContent = `${Date.now() - data.at} ms control latency`;
+      } else if (data.kind === "clipboard") {
+        await handleClipboardResult(data);
       } else if (data.kind === "offer") {
         await handleOffer(data.sdp);
       } else if (data.kind === "ice" && viewer.peer) {
@@ -361,11 +401,53 @@ async function joinViewer(room) {
   });
 }
 
-function sendInput(event) {
+function sendToHost(data) {
   if (viewer.channel && viewer.channel.readyState === "open") {
-    viewer.channel.send(JSON.stringify({ kind: "input", ...event }));
-  } else if (relay.active) {
-    sendSignal({ kind: "input", ...event });
+    viewer.channel.send(JSON.stringify(data));
+    return true;
+  }
+
+  if (relay.active) {
+    sendSignal(data);
+    return true;
+  }
+
+  return false;
+}
+
+function sendInput(event) {
+  sendToHost({ kind: "input", ...event });
+}
+
+function sendClipboard(action, text) {
+  if (viewer.status !== "live") {
+    showError("Join a live mirror first.");
+    return false;
+  }
+
+  const sent = sendToHost(text === undefined ? { kind: "clipboard", action } : { kind: "clipboard", action, text: clipboardText(text) });
+
+  if (!sent) {
+    showError("Control channel is not connected yet.");
+  }
+
+  return sent;
+}
+
+async function pasteToHost() {
+  try {
+    const text = await navigator.clipboard.readText();
+
+    if (!text) {
+      showNotice("Your clipboard is empty.");
+      return;
+    }
+
+    sendClipboard("paste", text);
+  } catch {
+    el("clipboard-panel").classList.remove("d-none");
+    el("clipboard-text").focus();
+    showNotice("Browser blocked clipboard read. Paste into the clipboard box, then Send to host.");
   }
 }
 
@@ -411,14 +493,93 @@ el("viewer-quality").addEventListener("change", event => {
   }
 });
 
+el("toggle-panel").addEventListener("click", () => {
+  el("join-panel").classList.toggle("d-none");
+});
+
+el("collapse-controls").addEventListener("click", () => {
+  document.body.classList.add("controls-hidden");
+  el("show-controls").classList.remove("d-none");
+});
+
+el("show-controls").addEventListener("click", () => {
+  document.body.classList.remove("controls-hidden");
+  el("show-controls").classList.add("d-none");
+});
+
+el("toggle-clipboard").addEventListener("click", () => {
+  el("clipboard-panel").classList.toggle("d-none");
+});
+
+el("close-clipboard").addEventListener("click", () => {
+  el("clipboard-panel").classList.add("d-none");
+});
+
+el("paste-host").addEventListener("click", pasteToHost);
+
+el("copy-host").addEventListener("click", () => {
+  sendClipboard("copy");
+});
+
+el("clipboard-send").addEventListener("click", () => {
+  const text = el("clipboard-text").value;
+
+  if (!text) {
+    showNotice("Clipboard box is empty.");
+    return;
+  }
+
+  if (sendClipboard("paste", text)) {
+    el("clipboard-panel").classList.add("d-none");
+    el("viewer-stage").focus();
+  }
+});
+
+el("clipboard-copy-local").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(el("clipboard-text").value);
+    showNotice("Copied to your clipboard.");
+  } catch {
+    el("clipboard-text").select();
+    showNotice("Browser blocked clipboard write. The text is selected, press Ctrl+C.");
+  }
+});
+
 el("fullscreen").addEventListener("click", async () => {
-  await el("viewer-stage").requestFullscreen();
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else {
+      await el("app").requestFullscreen();
+    }
+  } catch (error) {
+    showError(`Fullscreen failed: ${error.message}`);
+  }
+});
+
+document.addEventListener("fullscreenchange", () => {
+  const active = Boolean(document.fullscreenElement);
+  el("fullscreen").innerHTML = active ? '<i data-lucide="minimize"></i>' : '<i data-lucide="maximize"></i>';
+  el("fullscreen").title = active ? "Exit fullscreen" : "Fullscreen";
+  document.body.classList.remove("chrome-idle");
+  window.lucide.createIcons();
+});
+
+let chromeIdleTimer = null;
+document.addEventListener("mousemove", () => {
+  document.body.classList.remove("chrome-idle");
+  clearTimeout(chromeIdleTimer);
+
+  if (document.fullscreenElement) {
+    chromeIdleTimer = setTimeout(() => document.body.classList.add("chrome-idle"), 2500);
+  }
 });
 
 el("mute").addEventListener("click", event => {
   const video = el("viewer-video");
   video.muted = !video.muted;
-  event.currentTarget.innerHTML = (video.muted ? '<i data-lucide="volume-x"></i> Unmute' : '<i data-lucide="volume-2"></i> Mute');
+  event.currentTarget.innerHTML = video.muted ? '<i data-lucide="volume-x"></i>' : '<i data-lucide="volume-2"></i>';
+  event.currentTarget.title = video.muted ? "Unmute" : "Mute";
   window.lucide.createIcons();
 });
 
@@ -440,38 +601,35 @@ el("snapshot").addEventListener("click", () => {
   link.click();
 });
 
-["click", "dblclick", "contextmenu"].forEach(name => el("viewer-stage").addEventListener(name, event => {
-  if (viewer.status !== "live") {
+const stage = el("viewer-stage");
+
+stage.addEventListener("contextmenu", event => {
+  event.preventDefault();
+});
+
+stage.addEventListener("pointerdown", event => {
+  if (viewer.status !== "live" || event.button > 2) {
     return;
   }
 
   event.preventDefault();
-  el("viewer-stage").focus();
+  stage.focus();
+
+  try {
+    stage.setPointerCapture(event.pointerId);
+  } catch {
+    // Pointer capture is best effort, input still sends without it.
+  }
+
   const point = pointerPoint(event);
 
   if (point) {
-    sendInput({ event: event.type === "dblclick" ? "dblclick" : "click", x: point.x, y: point.y, button: event.button });
-  }
-}));
-
-let lastMoveAt = 0;
-el("viewer-stage").addEventListener("mousemove", event => {
-  const now = Date.now();
-
-  if (viewer.status !== "live" || now - lastMoveAt < 50) {
-    return;
-  }
-
-  lastMoveAt = now;
-  const point = pointerPoint(event);
-
-  if (point) {
-    sendInput({ event: "move", x: point.x, y: point.y });
+    sendInput({ event: "mousedown", x: point.x, y: point.y, button: event.button, buttons: event.buttons });
   }
 });
 
-el("viewer-stage").addEventListener("wheel", event => {
-  if (viewer.status !== "live") {
+stage.addEventListener("pointerup", event => {
+  if (viewer.status !== "live" || event.button > 2) {
     return;
   }
 
@@ -479,12 +637,90 @@ el("viewer-stage").addEventListener("wheel", event => {
   const point = pointerPoint(event);
 
   if (point) {
-    sendInput({ event: "wheel", x: point.x, y: point.y, deltaX: event.deltaX, deltaY: event.deltaY });
+    sendInput({ event: "mouseup", x: point.x, y: point.y, button: event.button, buttons: event.buttons });
   }
 });
 
-["keydown", "keyup"].forEach(name => el("viewer-stage").addEventListener(name, event => {
+stage.addEventListener("pointercancel", event => {
   if (viewer.status !== "live") {
+    return;
+  }
+
+  const point = pointerPoint(event);
+
+  if (point) {
+    sendInput({ event: "mouseup", x: point.x, y: point.y, button: 0, buttons: 0 });
+  }
+});
+
+let pendingMove = null;
+let moveFrame = 0;
+stage.addEventListener("pointermove", event => {
+  if (viewer.status !== "live") {
+    return;
+  }
+
+  pendingMove = event;
+
+  if (moveFrame) {
+    return;
+  }
+
+  moveFrame = requestAnimationFrame(() => {
+    moveFrame = 0;
+    const point = pointerPoint(pendingMove);
+
+    if (point) {
+      sendInput({ event: "move", x: point.x, y: point.y, buttons: pendingMove.buttons });
+    }
+  });
+});
+
+stage.addEventListener("wheel", event => {
+  if (viewer.status !== "live") {
+    return;
+  }
+
+  event.preventDefault();
+  const point = pointerPoint(event);
+
+  if (point) {
+    const pageSize = stage.clientHeight;
+    sendInput({ event: "wheel", x: point.x, y: point.y, deltaX: wheelDelta(event.deltaX, event.deltaMode, pageSize), deltaY: wheelDelta(event.deltaY, event.deltaMode, pageSize) });
+  }
+}, { passive: false });
+
+function clipboardShortcut(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) {
+    return "";
+  }
+
+  const key = event.key.toLowerCase();
+  return key === "v" || key === "c" || key === "x" ? key : "";
+}
+
+["keydown", "keyup"].forEach(name => stage.addEventListener(name, event => {
+  if (viewer.status !== "live") {
+    return;
+  }
+
+  const shortcut = clipboardShortcut(event);
+
+  if (shortcut) {
+    event.preventDefault();
+
+    if (event.type === "keydown" && !event.repeat) {
+      if (shortcut === "v") {
+        pasteToHost();
+      } else {
+        sendClipboard(shortcut === "x" ? "cut" : "copy");
+      }
+    }
+
+    return;
+  }
+
+  if (event.key === "Escape" && document.fullscreenElement) {
     return;
   }
 

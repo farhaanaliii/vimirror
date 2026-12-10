@@ -9,84 +9,83 @@
 <link rel="stylesheet" href="styles/viewer.css">
 </head>
 <body>
-<main class="container py-4" style="max-width: 1080px">
-  <header class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+<div id="app" class="viewer-app">
+  <div id="viewer-stage" class="viewer-stage" tabindex="0" aria-label="Mirrored tab. Click, right-click, scroll, and type to control when the host allows it.">
+    <video id="viewer-video" autoplay playsinline muted></video>
+    <div class="viewer-empty">
+      <i data-lucide="monitor-play"></i>
+      <div id="viewer-empty-text">Enter a room code to watch a mirrored tab.</div>
+    </div>
+  </div>
+
+  <header id="topbar" class="topbar">
     <div class="vi-brand">
       <img src="icon-128.png" alt="">
-      <div>
-        <h1>ViMirror</h1>
-        <div class="vi-muted">Web viewer. Watch and control a mirrored tab.</div>
-      </div>
+      <span>ViMirror</span>
     </div>
     <span id="status-pill" class="status-pill"><span class="status-dot"></span><span id="status-text">Idle</span></span>
+    <span id="control-state" class="badge text-bg-secondary d-none">Control unknown</span>
+    <div class="topbar-spacer"></div>
+    <span id="stats" class="topbar-stats"></span>
+    <span id="latency" class="topbar-stats"></span>
+    <button id="toggle-panel" class="icon-btn" type="button" title="Room and settings" aria-label="Room and settings"><i data-lucide="settings-2"></i></button>
+    <button id="collapse-controls" class="icon-btn" type="button" title="Hide controls" aria-label="Hide controls"><i data-lucide="chevrons-up"></i></button>
   </header>
 
-  <div id="error" class="alert alert-danger d-none"></div>
-  <div id="notice" class="alert alert-success d-none"></div>
+  <div id="error" class="alert alert-danger viewer-alert d-none" role="alert"></div>
+  <div id="notice" class="alert alert-success viewer-alert d-none" role="status"></div>
 
-  <section class="vi-card p-4">
-    <div class="row g-3 align-items-end mb-3">
-      <div class="col-md-5">
-        <label class="form-label fw-semibold" for="join-code">Room code</label>
-        <input id="join-code" class="form-control text-uppercase" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false">
-      </div>
-      <div class="col-md-4">
-        <label class="form-label fw-semibold" for="display-name">Your name</label>
-        <input id="display-name" class="form-control" maxlength="40" value="Web viewer">
-      </div>
-      <div class="col-md-3 d-flex gap-2">
-        <button id="join" class="btn btn-vi flex-fill" type="button"><i data-lucide="log-in"></i> Join</button>
-        <button id="leave" class="btn btn-outline-secondary flex-fill d-none" type="button"><i data-lucide="log-out"></i> Leave</button>
-        <button id="reconnect" class="btn btn-soft flex-fill d-none" type="button"><i data-lucide="refresh-cw"></i> Reconnect</button>
-      </div>
+  <section id="join-panel" class="join-panel" aria-label="Join a mirror">
+    <label class="form-label" for="join-code">Room code</label>
+    <input id="join-code" class="form-control text-uppercase" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false">
+    <label class="form-label mt-3" for="display-name">Your name</label>
+    <input id="display-name" class="form-control" maxlength="40" value="Web viewer">
+    <div class="d-flex gap-2 mt-3">
+      <button id="join" class="btn btn-vi flex-fill" type="button"><i data-lucide="log-in"></i> Join</button>
+      <button id="leave" class="btn btn-outline-light flex-fill d-none" type="button"><i data-lucide="log-out"></i> Leave</button>
+      <button id="reconnect" class="btn btn-soft flex-fill d-none" type="button"><i data-lucide="refresh-cw"></i> Reconnect</button>
     </div>
-
-    <div id="viewer-stage" class="viewer-stage mb-3" tabindex="0" aria-label="Mirrored tab. Click to control when the host allows it.">
-      <video id="viewer-video" autoplay playsinline muted></video>
-      <div class="viewer-empty">
-        <i data-lucide="monitor-play" style="width:42px;height:42px"></i>
-        <div id="viewer-empty-text">Enter a room code to watch a mirrored tab.</div>
-      </div>
-    </div>
-
-    <div class="d-flex flex-wrap gap-2 align-items-center">
-      <select id="viewer-quality" class="form-select" style="width:auto" aria-label="Viewer quality">
-        <option value="saver">Data saver</option>
-        <option value="balanced" selected>Balanced</option>
-        <option value="sharp">Sharp</option>
-      </select>
-      <button id="fullscreen" class="btn btn-soft" type="button"><i data-lucide="maximize"></i> Fullscreen</button>
-      <button id="mute" class="btn btn-soft" type="button"><i data-lucide="volume-x"></i> Unmute</button>
-      <button id="snapshot" class="btn btn-soft" type="button"><i data-lucide="camera"></i> Snapshot</button>
-      <span id="control-state" class="badge text-bg-secondary d-none">Control unknown</span>
-      <span id="latency" class="vi-muted small"></span>
-      <span id="stats" class="vi-muted small"></span>
-    </div>
-
     <details class="mt-3">
-      <summary class="fw-semibold">Server settings</summary>
-      <div class="row g-3 mt-1">
-        <div class="col-md-7">
-          <label class="form-label fw-semibold" for="server-url">Server URL</label>
-          <input id="server-url" class="form-control" spellcheck="false">
-          <div class="form-text">Defaults to this server. Use wss:// for a remote server.</div>
-        </div>
-        <div class="col-md-5">
-          <label class="form-label fw-semibold" for="ice-servers">ICE servers</label>
-          <input id="ice-servers" class="form-control" placeholder="Optional STUN or TURN URLs" spellcheck="false">
-        </div>
-        <div class="col-md-6">
-          <div class="form-check form-switch"><input id="auto-reconnect" class="form-check-input" type="checkbox" checked><label class="form-check-label" for="auto-reconnect">Reconnect automatically</label></div>
-          <div class="form-check form-switch"><input id="allow-relay-fallback" class="form-check-input" type="checkbox" checked><label class="form-check-label" for="allow-relay-fallback">Relay through server if peer to peer fails</label></div>
-        </div>
-      </div>
+      <summary>Server settings</summary>
+      <label class="form-label mt-2" for="server-url">Server URL</label>
+      <input id="server-url" class="form-control" spellcheck="false">
+      <div class="form-text">Defaults to this server. Use wss:// for a remote server.</div>
+      <label class="form-label mt-2" for="ice-servers">ICE servers</label>
+      <input id="ice-servers" class="form-control" placeholder="Optional STUN or TURN URLs" spellcheck="false">
+      <div class="form-check form-switch mt-2"><input id="auto-reconnect" class="form-check-input" type="checkbox" checked><label class="form-check-label" for="auto-reconnect">Reconnect automatically</label></div>
+      <div class="form-check form-switch"><input id="allow-relay-fallback" class="form-check-input" type="checkbox" checked><label class="form-check-label" for="allow-relay-fallback">Relay through server if peer to peer fails</label></div>
     </details>
-
-    <p class="vi-muted small mt-3 mb-0">The host approves you before any video is sent. Click, scroll, and type inside the mirror when the host allows control. Keyboard input works while the mirror is focused.</p>
+    <p class="panel-hint">Host approves before video is sent. In the mirror: click, right-click, drag, scroll, type. Ctrl+V pastes to the host, Ctrl+C copies the host selection.</p>
   </section>
 
-  <footer class="vi-muted small text-center mt-4">ViMirror by ftoolz.org - the host extension captures the tab, this page only views and controls it.</footer>
-</main>
+  <section id="clipboard-panel" class="clipboard-panel d-none" aria-label="Clipboard">
+    <div class="d-flex align-items-center justify-content-between gap-2">
+      <strong>Clipboard</strong>
+      <button id="close-clipboard" class="icon-btn" type="button" title="Close clipboard" aria-label="Close clipboard"><i data-lucide="x"></i></button>
+    </div>
+    <textarea id="clipboard-text" class="form-control mt-2" rows="4" placeholder="Paste text here if the browser blocks clipboard access, then send it to the host. Copied host text also lands here."></textarea>
+    <div class="d-flex gap-2 mt-2">
+      <button id="clipboard-send" class="btn btn-vi btn-sm flex-fill" type="button"><i data-lucide="send"></i> Send to host</button>
+      <button id="clipboard-copy-local" class="btn btn-soft btn-sm flex-fill" type="button"><i data-lucide="copy"></i> Copy this text</button>
+    </div>
+  </section>
+
+  <nav id="toolbar" class="toolbar" aria-label="Viewer controls">
+    <select id="viewer-quality" class="form-select form-select-sm quality-select" aria-label="Viewer quality">
+      <option value="saver">Saver</option>
+      <option value="balanced" selected>Balanced</option>
+      <option value="sharp">Sharp</option>
+    </select>
+    <button id="paste-host" class="icon-btn" type="button" title="Paste clipboard to host (Ctrl+V in mirror)" aria-label="Paste clipboard to host"><i data-lucide="clipboard-paste"></i></button>
+    <button id="copy-host" class="icon-btn" type="button" title="Copy host selection (Ctrl+C in mirror)" aria-label="Copy host selection"><i data-lucide="clipboard-copy"></i></button>
+    <button id="toggle-clipboard" class="icon-btn" type="button" title="Clipboard box" aria-label="Clipboard box"><i data-lucide="clipboard"></i></button>
+    <button id="mute" class="icon-btn" type="button" title="Unmute" aria-label="Unmute"><i data-lucide="volume-x"></i></button>
+    <button id="snapshot" class="icon-btn" type="button" title="Snapshot" aria-label="Snapshot"><i data-lucide="camera"></i></button>
+    <button id="fullscreen" class="icon-btn" type="button" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
+  </nav>
+
+  <button id="show-controls" class="icon-btn show-controls d-none" type="button" title="Show controls" aria-label="Show controls"><i data-lucide="chevrons-down"></i></button>
+</div>
 
 <script src="vendor/bootstrap.bundle.min.js"></script>
 <script src="vendor/lucide.min.js"></script>
