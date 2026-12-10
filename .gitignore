@@ -2,7 +2,6 @@
 **/target/
 /dist/
 node_modules/
-extension/wasm/
 *.log
 .env
 .DS_Store

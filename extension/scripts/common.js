@@ -10,20 +10,6 @@ export const DEFAULT_SETTINGS = {
   iceServers: ""
 };
 
-let wasmModule = null;
-
-export async function loadWasm() {
-  if (wasmModule) {
-    return wasmModule;
-  }
-
-  const module = await import("../wasm/vimirror_core.js");
-  await module.default();
-  wasmModule = module;
-
-  return wasmModule;
-}
-
 export async function loadSettings() {
   const stored = await chrome.storage.local.get("settings");
 

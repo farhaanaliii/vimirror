@@ -1,6 +1,7 @@
-import { loadSession, loadWasm, sendMessage } from "./common.js";
+import { loadSession, sendMessage } from "./common.js";
+import { generateRoomCode } from "./core.js";
 
-const $ = window.jQuery;
+const el = id => document.getElementById(id);
 let session = { role: "idle", status: "idle" };
 
 function statusLabel() {
@@ -9,19 +10,19 @@ function statusLabel() {
 }
 
 function render() {
-  $("#status-text").text(statusLabel());
-  $("#status-pill").attr("class", `status-pill status-${session.status}`);
-  $("#room-box").toggleClass("d-none", !session.room);
-  $("#room-code").text(session.room ? session.room : "----");
-  $("#share").toggleClass("d-none", session.role === "host");
-  $("#stop").toggleClass("d-none", session.role !== "host");
-  $("#approval-box").toggleClass("d-none", session.status !== "awaiting-approval");
-  $("#approval-text").text(session.peerName ? `${session.peerName} wants to watch this tab.` : "A viewer wants to watch this tab.");
-  $("#control-toggle").prop("checked", session.controlEnabled !== false);
+  el("status-text").textContent = statusLabel();
+  el("status-pill").className = `status-pill status-${session.status}`;
+  el("room-box").classList.toggle("d-none", !session.room);
+  el("room-code").textContent = session.room ? session.room : "----";
+  el("share").classList.toggle("d-none", session.role === "host");
+  el("stop").classList.toggle("d-none", session.role !== "host");
+  el("approval-box").classList.toggle("d-none", session.status !== "awaiting-approval");
+  el("approval-text").textContent = session.peerName ? `${session.peerName} wants to watch this tab.` : "A viewer wants to watch this tab.";
+  el("control-toggle").checked = session.controlEnabled !== false;
 }
 
 function showError(error) {
-  $("#error").removeClass("d-none").text(error);
+  el("error").classList.remove("d-none"); el("error").textContent = error;
 }
 
 async function refresh() {
@@ -40,12 +41,11 @@ async function activeTabId() {
   return tabs[0].id;
 }
 
-$("#share").on("click", async () => {
-  $("#error").addClass("d-none");
-  const wasm = await loadWasm();
+el("share").addEventListener("click", async () => {
+  el("error").classList.add("d-none");
   const entropy = new Uint8Array(16);
   crypto.getRandomValues(entropy);
-  const response = await sendMessage({ type: "start-host", tabId: await activeTabId(), room: wasm.generate_room_code(entropy) });
+  const response = await sendMessage({ type: "start-host", tabId: await activeTabId(), room: generateRoomCode(entropy) });
 
   if (!response.ok) {
     showError(response.error);
@@ -56,30 +56,30 @@ $("#share").on("click", async () => {
   render();
 });
 
-$("#stop").on("click", async () => {
+el("stop").addEventListener("click", async () => {
   const response = await sendMessage({ type: "stop-host" });
   session = response.session;
   render();
 });
 
-$("#approve").on("click", async () => {
+el("approve").addEventListener("click", async () => {
   await sendMessage({ type: "approve-viewer" });
 });
 
-$("#reject").on("click", async () => {
+el("reject").addEventListener("click", async () => {
   await sendMessage({ type: "reject-viewer" });
 });
 
-$("#control-toggle").on("change", async event => {
+el("control-toggle").addEventListener("change", async event => {
   await sendMessage({ type: "set-control", enabled: event.target.checked });
 });
 
-$("#copy-room").on("click", async () => {
+el("copy-room").addEventListener("click", async () => {
   await navigator.clipboard.writeText(session.room);
-  $("#copy-room").text("Copied");
+  el("copy-room").textContent = "Copied";
 });
 
-$("#open-app").on("click", async () => {
+el("open-app").addEventListener("click", async () => {
   await sendMessage({ type: "open-app" });
   window.close();
 });

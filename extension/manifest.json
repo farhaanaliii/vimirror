@@ -12,7 +12,7 @@
     "type": "module"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+    "extension_pages": "script-src 'self'; object-src 'self'"
   },
   "description": "Mirror a browser tab between profiles with host approval and optional remote control.",
   "host_permissions": [
@@ -43,14 +43,5 @@
     "tabs"
   ],
   "version": "0.1.0",
-  "web_accessible_resources": [
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "resources": [
-        "wasm/*"
-      ]
-    }
-  ]
+  "web_accessible_resources": []
 }

@@ -88,7 +88,7 @@
               <button id="mute" class="btn btn-soft" type="button"><i data-lucide="volume-x"></i> Unmute</button>
               <button id="snapshot" class="btn btn-soft" type="button"><i data-lucide="camera"></i> Snapshot</button>
               <button id="reconnect" class="btn btn-soft d-none" type="button"><i data-lucide="refresh-cw"></i> Reconnect</button>
-              <span id="control-state" class="badge text-bg-secondary">Control unknown</span>
+              <span id="control-state" class="badge text-bg-secondary d-none">Control unknown</span>
               <span id="latency" class="vi-muted small"></span>
             </div>
             <p class="vi-muted small mt-3 mb-0">Click, scroll, and type inside the mirror when the host allows control. Keyboard input works while the mirror is focused.</p>
@@ -168,7 +168,6 @@
   <footer class="vi-muted small text-center mt-4">ViMirror by ftoolz.org - video and control stay peer to peer, the server only introduces profiles.</footer>
 </main>
 
-<script src="../vendor/jquery.min.js"></script>
 <script src="../vendor/bootstrap.bundle.min.js"></script>
 <script src="../vendor/lucide.min.js"></script>
 <script type="module" src="../scripts/app.js"></script>

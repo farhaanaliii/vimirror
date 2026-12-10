@@ -1,4 +1,4 @@
-import { loadWasm } from "./common.js";
+import { reconnectDelayMs, sanitizeDisplayName } from "./core.js";
 import { QUALITY_PRESETS, signalingUrl } from "./protocol.js";
 
 let socket = null;
@@ -157,6 +157,7 @@ function startRelayFallback() {
     }
   });
   sendSignal({ kind: "relay-start", mimeType });
+  sendSignal({ kind: "control-state", enabled: config.settings.controlEnabled });
   recorder.start(250);
   report("live", "Peer to peer failed, relaying through the server");
 }
@@ -166,6 +167,7 @@ async function approveViewer() {
   lastApprovedName = viewerName;
   lastApprovedAt = Date.now();
   sendSignal({ kind: "join-approved" });
+  sendSignal({ kind: "control-state", enabled: config.settings.controlEnabled });
   report("connecting", `Approved viewer: ${viewerName}`);
   await createOffer();
 }
@@ -207,8 +209,7 @@ async function handleSignal(data) {
 }
 
 async function connectSignaling() {
-  const wasm = await loadWasm();
-  const name = wasm.sanitize_display_name(config.settings.displayName);
+  const name = sanitizeDisplayName(config.settings.displayName);
   socket = new WebSocket(signalingUrl(config.settings.serverUrl, config.room, "host", name));
 
   socket.addEventListener("open", () => {
@@ -240,7 +241,7 @@ async function connectSignaling() {
     }
 
     reconnectAttempt += 1;
-    const delay = wasm.reconnect_delay_ms(reconnectAttempt);
+    const delay = reconnectDelayMs(reconnectAttempt);
     report("reconnecting", `Server connection lost, retrying in ${Math.round(delay / 1000)}s`);
     reconnectTimer = setTimeout(connectSignaling, delay);
   });
@@ -330,6 +331,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       rejectViewer();
     } else if (message.type === "offscreen-set-control") {
       config.settings.controlEnabled = message.enabled;
+
+      sendSignal({ kind: "control-state", enabled: message.enabled });
 
       if (channel && channel.readyState === "open") {
         channel.send(JSON.stringify({ kind: "control-state", enabled: message.enabled }));
