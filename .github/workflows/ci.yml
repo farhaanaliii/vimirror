@@ -23,25 +23,24 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux GPUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libvulkan-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxkbcommon-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: Format check
         run: |
-          cargo fmt --manifest-path crates/vimirror-core/Cargo.toml -- --check
-          cargo fmt --manifest-path crates/vimirror-server/Cargo.toml -- --check
-      - name: Clippy core
-        run: cargo clippy --manifest-path crates/vimirror-core/Cargo.toml --all-targets -- -D warnings
+          cargo fmt --all -- --check
       - name: Clippy server
         run: cargo clippy --manifest-path crates/vimirror-server/Cargo.toml --all-targets -- -D warnings
-      - name: Test core
-        run: cargo test --manifest-path crates/vimirror-core/Cargo.toml
+      - name: Clippy manager
+        run: cargo clippy --manifest-path crates/vimirror-manager/Cargo.toml --all-targets -- -D warnings
       - name: Test server
         run: cargo test --manifest-path crates/vimirror-server/Cargo.toml
-      - name: Check core for wasm32
-        run: cargo check --manifest-path crates/vimirror-core/Cargo.toml --target wasm32-unknown-unknown
 
   extension:
     name: Extension (${{ matrix.os }})
@@ -55,17 +54,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-pack
       - uses: Swatinem/rust-cache@v2
       - name: Test extension protocol
-        run: node --test tests/protocol.test.mjs
-      - name: Build extension
-        run: node scripts/build.mjs
+        run: node --test tests/protocol.test.mjs tests/core.test.mjs
+      - name: Build release extension and web viewer
+        shell: bash
+        run: |
+          npm ci
+          node scripts/build.mjs --release
+      - name: Check minified web viewer build
+        shell: bash
+        run: |
+          test -f dist/web/index.html
+          test -f dist/web/scripts/viewer.js
+          test ! -f dist/web/scripts/protocol.js
+          test ! -f dist/extension/scripts/common.js
+          test ! -f dist/web/scripts/core.js
+          test ! -f dist/extension/vendor/jquery.min.js
       - name: Package extension
         run: node scripts/package.mjs
       - uses: actions/upload-artifact@v4

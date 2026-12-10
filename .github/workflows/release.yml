@@ -14,20 +14,17 @@ permissions:
   contents: write
 
 jobs:
-  extension:
-    name: Extension zip
-    runs-on: ubuntu-latest
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-pack
       - uses: Swatinem/rust-cache@v2
       - name: Resolve tag
         shell: bash
@@ -38,33 +35,59 @@ jobs:
             *) echo "tag must start with v: $tag" >&2; exit 1 ;;
           esac
           echo "TAG=$tag" >> "$GITHUB_ENV"
-      - name: Build and package extension
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+      - name: Build minified extension and web viewer
+        shell: bash
         run: |
-          node scripts/build.mjs
+          npm ci
+          node scripts/build.mjs --release
           node scripts/package.mjs
+      - name: Build manager and server
+        run: cargo build --release -p vimirror-manager -p vimirror-server
+      - name: Stage installer files
+        shell: bash
+        run: |
+          stage="dist/windows-stage"
+          mkdir -p "$stage/data"
+          cp target/release/vimirror-manager.exe "$stage/"
+          cp target/release/vimirror-server.exe "$stage/"
+          cp -r dist/web "$stage/web"
+          cp dist/vimirror-extension.zip "$stage/data/"
+          cp README.md LICENSE "$stage/"
           cp dist/vimirror-extension.zip "dist/vimirror-extension-${TAG}.zip"
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DAppVersion=$env:VERSION" "/DStageDir=..\dist\windows-stage" installer\vimirror.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist\*.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: release-extension
-          path: dist/vimirror-extension-*.zip
+          name: release-windows
+          path: |
+            dist/vimirror-setup-*.exe
+            dist/vimirror-extension-*.zip
           if-no-files-found: error
 
-  server:
-    name: Server (${{ matrix.label }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            label: linux-x64
-            binary: vimirror-server
-          - os: windows-latest
-            label: windows-x64
-            binary: vimirror-server.exe
+  linux:
+    name: Linux package
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libvulkan-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxkbcommon-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
+        with:
       - uses: Swatinem/rust-cache@v2
       - name: Resolve tag
         shell: bash
@@ -75,35 +98,26 @@ jobs:
             *) echo "tag must start with v: $tag" >&2; exit 1 ;;
           esac
           echo "TAG=$tag" >> "$GITHUB_ENV"
-      - name: Build server
-        run: cargo build --release --manifest-path crates/vimirror-server/Cargo.toml --target-dir target
-      - name: Stage server files
-        shell: bash
+      - name: Build minified extension and web viewer
         run: |
-          stage="dist/vimirror-server-${TAG}-${{ matrix.label }}"
-          mkdir -p "$stage"
-          cp "target/release/${{ matrix.binary }}" "$stage/"
-          cp README.md LICENSE "$stage/"
-          echo "STAGE=$stage" >> "$GITHUB_ENV"
-      - name: Archive server (Linux)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: tar -czf "dist/vimirror-server-${TAG}-linux-x64.tar.gz" -C dist "vimirror-server-${TAG}-linux-x64"
-      - name: Archive server (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: Compress-Archive -Path "$env:STAGE" -DestinationPath "dist/vimirror-server-$env:TAG-windows-x64.zip"
+          npm ci
+          node scripts/build.mjs --release
+          node scripts/package.mjs
+      - name: Build manager and server
+        run: cargo build --release -p vimirror-manager -p vimirror-server
+      - name: Package Linux tarball and deb
+        run: sh scripts/package-linux.sh "$TAG"
       - uses: actions/upload-artifact@v4
         with:
-          name: release-server-${{ matrix.label }}
+          name: release-linux
           path: |
-            dist/vimirror-server-*.tar.gz
-            dist/vimirror-server-*.zip
+            dist/vimirror-*-linux-x64.tar.gz
+            dist/vimirror-*-linux-x64.deb
           if-no-files-found: error
 
   release:
     name: GitHub release
-    needs: [extension, server]
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -128,6 +142,7 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
+            dist/vimirror-setup-*.exe
             dist/vimirror-extension-*.zip
-            dist/vimirror-server-*.tar.gz
-            dist/vimirror-server-*.zip
+            dist/vimirror-*-linux-x64.tar.gz
+            dist/vimirror-*-linux-x64.deb

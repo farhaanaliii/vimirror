@@ -1,15 +1,15 @@
-import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const extension_source = join(root, "extension");
-const core_crate = join(root, "crates", "vimirror-core");
 const dist_extension = join(root, "dist", "extension");
-const wasm_out = join(dist_extension, "wasm");
+const web_source = join(root, "web");
+const dist_web = join(root, "dist", "web");
 
-const vendor_files = ["bootstrap.min.css", "bootstrap.bundle.min.js", "bootstrap-LICENSE", "jquery.min.js", "jquery-LICENSE.txt", "lucide.min.js", "lucide-LICENSE"];
+const release = process.argv.includes("--release");
+const vendor_files = ["bootstrap.min.css", "bootstrap.bundle.min.js", "bootstrap-LICENSE", "lucide.min.js", "lucide-LICENSE"];
 
 function fail(message) {
   throw new Error(message);
@@ -103,7 +103,7 @@ function referenced_files(manifest) {
   return files;
 }
 
-function validate_manifest(base_dir, label, allow_generated_wasm) {
+function validate_manifest(base_dir, label) {
   const manifest_path = join(base_dir, "manifest.json");
   assert_file(manifest_path, `${label} manifest`);
 
@@ -128,10 +128,6 @@ function validate_manifest(base_dir, label, allow_generated_wasm) {
   }
 
   for (const path of referenced_files(manifest)) {
-    if (allow_generated_wasm && path.startsWith("wasm/")) {
-      continue;
-    }
-
     assert_file(join(base_dir, path), `${label} file referenced by manifest (${path})`);
   }
 
@@ -142,30 +138,71 @@ for (const name of vendor_files) {
   assert_file(join(extension_source, "vendor", name), `vendored file vendor/${name}`);
 }
 
-assert_file(join(core_crate, "Cargo.toml"), "core crate manifest");
-const manifest = validate_manifest(extension_source, "source extension", true);
+const manifest = validate_manifest(extension_source, "source extension");
 
 rmSync(dist_extension, { recursive: true, force: true });
 mkdirSync(dist_extension, { recursive: true });
 cpSync(extension_source, dist_extension, { recursive: true });
 
-const wasm_pack = process.platform === "win32" ? "wasm-pack.cmd" : "wasm-pack";
-const result = spawnSync(wasm_pack, ["build", core_crate, "--target", "web", "--release", "--out-dir", wasm_out, "--out-name", "vimirror_core"], { cwd: root, stdio: "inherit" });
+validate_manifest(dist_extension, "built extension");
 
-if (result.error !== undefined) {
-  fail(`could not run wasm-pack: ${result.error.message}`);
+assert_file(join(web_source, "index.html"), "web viewer index.html");
+assert_file(join(web_source, "scripts", "viewer.js"), "web viewer scripts/viewer.js");
+rmSync(dist_web, { recursive: true, force: true });
+mkdirSync(dist_web, { recursive: true });
+cpSync(web_source, dist_web, { recursive: true });
+mkdirSync(join(dist_web, "vendor"), { recursive: true });
+
+for (const name of vendor_files) {
+  cpSync(join(extension_source, "vendor", name), join(dist_web, "vendor", name));
 }
 
-if (result.status !== 0) {
-  fail(`wasm-pack build failed with exit code ${result.status}`);
+cpSync(join(extension_source, "scripts", "protocol.js"), join(dist_web, "scripts", "protocol.js"));
+cpSync(join(extension_source, "scripts", "core.js"), join(dist_web, "scripts", "core.js"));
+
+if (release) {
+  await minify_release();
 }
 
-for (const name of [".gitignore", "package.json", "README.md"]) {
-  rmSync(join(wasm_out, name), { force: true });
+console.log(`built ${manifest.name} ${manifest.version} into dist/extension and dist/web${release ? " (release, minified)" : ""}`);
+
+async function minify_release() {
+  let esbuild;
+  try {
+    esbuild = await import("esbuild");
+  } catch {
+    fail("release build needs esbuild, run npm ci first");
+  }
+
+  const bundles = [
+    [join(dist_extension, "scripts", "app.js")],
+    [join(dist_extension, "scripts", "popup.js")],
+    [join(dist_extension, "scripts", "background.js")],
+    [join(dist_extension, "scripts", "offscreen.js")],
+    [join(dist_web, "scripts", "viewer.js")]
+  ];
+
+  for (const [entry] of bundles) {
+    await esbuild.build({
+      entryPoints: [entry],
+      outfile: entry,
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      target: "es2022",
+      minify: true,
+      allowOverwrite: true,
+      logLevel: "warning"
+    });
+  }
+
+  for (const css_path of [join(dist_extension, "styles", "app.css"), join(dist_web, "styles", "viewer.css")]) {
+    const css = readFileSync(css_path, "utf8");
+    const result = await esbuild.transform(css, { loader: "css", minify: true });
+    writeFileSync(css_path, result.code);
+  }
+
+  for (const stale of [join(dist_extension, "scripts", "common.js"), join(dist_extension, "scripts", "protocol.js"), join(dist_extension, "scripts", "core.js"), join(dist_web, "scripts", "protocol.js"), join(dist_web, "scripts", "core.js")]) {
+    rmSync(stale, { force: true });
+  }
 }
-
-assert_file(join(wasm_out, "vimirror_core.js"), "WASM core loader wasm/vimirror_core.js");
-assert_file(join(wasm_out, "vimirror_core_bg.wasm"), "WASM core binary wasm/vimirror_core_bg.wasm");
-validate_manifest(dist_extension, "built extension", false);
-
-console.log(`built ${manifest.name} ${manifest.version} into dist/extension`);
