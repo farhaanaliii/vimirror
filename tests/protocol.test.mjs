@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { contentRect, formatBitrate, normalizedPoint, serverHealthUrl, signalingUrl, virtualKeyCode } from "../extension/scripts/protocol.js";
+
+test("contentRect letterboxes wide video", () => {
+  const rect = contentRect(1000, 1000, 1920, 1080);
+  assert.equal(Math.round(rect.width), 1000);
+  assert.equal(Math.round(rect.height), 563);
+  assert.equal(Math.round(rect.top), 219);
+});
+
+test("normalizedPoint rejects clicks in letterbox bars", () => {
+  const rect = contentRect(1000, 1000, 1920, 1080);
+  assert.equal(normalizedPoint(500, 100, rect), null);
+  assert.deepEqual(normalizedPoint(500, 500, rect), { x: 0.5, y: 0.5 });
+});
+
+test("signalingUrl builds room URL", () => {
+  assert.equal(signalingUrl("ws://127.0.0.1:8788", "ABCD-EFGH", "viewer", "Laptop"), "ws://127.0.0.1:8788/ws?room=ABCD-EFGH&role=viewer&name=Laptop");
+  assert.equal(signalingUrl("wss://example.com/vimirror/", "ABCD-EFGH", "host", "PC"), "wss://example.com/vimirror/ws?room=ABCD-EFGH&role=host&name=PC");
+});
+
+test("serverHealthUrl maps websocket schemes", () => {
+  assert.equal(serverHealthUrl("ws://127.0.0.1:8788"), "http://127.0.0.1:8788/health");
+  assert.equal(serverHealthUrl("wss://example.com/vimirror"), "https://example.com/vimirror/health");
+});
+
+test("virtualKeyCode maps common keys", () => {
+  assert.equal(virtualKeyCode("Enter", "Enter"), 13);
+  assert.equal(virtualKeyCode("KeyA", "a"), 65);
+  assert.equal(virtualKeyCode("Digit7", "7"), 55);
+  assert.equal(virtualKeyCode("F5", "F5"), 116);
+});
+
+test("formatBitrate uses readable units", () => {
+  assert.equal(formatBitrate(500), "500 bps");
+  assert.equal(formatBitrate(250000), "250 kbps");
+  assert.equal(formatBitrate(2500000), "2.50 Mbps");
+});

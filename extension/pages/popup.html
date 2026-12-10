@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ViMirror</title>
+<link rel="stylesheet" href="../vendor/bootstrap.min.css">
+<link rel="stylesheet" href="../styles/app.css">
+</head>
+<body class="popup-body">
+<div class="vi-brand mb-3">
+  <img src="../icons/icon-128.png" alt="">
+  <div>
+    <h1>ViMirror</h1>
+    <div class="vi-muted small">Mirror this tab to another profile</div>
+  </div>
+</div>
+
+<div class="mb-3">
+  <span id="status-pill" class="status-pill"><span class="status-dot"></span><span id="status-text">Idle</span></span>
+</div>
+
+<div id="room-box" class="text-center mb-3 d-none">
+  <div class="vi-muted small fw-bold text-uppercase">Room code</div>
+  <div id="room-code" class="room-code">----</div>
+  <button id="copy-room" class="btn btn-soft btn-sm" type="button"><i data-lucide="copy"></i> Copy code</button>
+</div>
+
+<div id="approval-box" class="alert alert-primary d-none">
+  <div class="fw-bold mb-1">Viewer waiting</div>
+  <div id="approval-text" class="small mb-2"></div>
+  <div class="d-flex gap-2">
+    <button id="approve" class="btn btn-vi btn-sm flex-fill" type="button"><i data-lucide="check"></i> Approve</button>
+    <button id="reject" class="btn btn-outline-danger btn-sm flex-fill" type="button"><i data-lucide="x"></i> Reject</button>
+  </div>
+</div>
+
+<div class="d-grid gap-2">
+  <button id="share" class="btn btn-vi" type="button"><i data-lucide="monitor-up"></i> Share this tab</button>
+  <button id="stop" class="btn btn-outline-danger d-none" type="button"><i data-lucide="square"></i> Stop sharing</button>
+  <div class="form-check form-switch">
+    <input id="control-toggle" class="form-check-input" type="checkbox" checked>
+    <label class="form-check-label" for="control-toggle">Allow remote control</label>
+  </div>
+  <button id="open-app" class="btn btn-soft" type="button"><i data-lucide="layout-dashboard"></i> Open ViMirror</button>
+</div>
+
+<div id="error" class="alert alert-danger mt-3 d-none small"></div>
+
+<script src="../vendor/jquery.min.js"></script>
+<script src="../vendor/bootstrap.bundle.min.js"></script>
+<script src="../vendor/lucide.min.js"></script>
+<script type="module" src="../scripts/popup.js"></script>
+</body>
+</html>
