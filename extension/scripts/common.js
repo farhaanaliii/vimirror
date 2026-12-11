@@ -10,35 +10,71 @@ export const DEFAULT_SETTINGS = {
   iceServers: ""
 };
 
-export async function loadSettings() {
-  const stored = await chrome.storage.local.get("settings");
+export class ExtensionStore {
+  static async loadSettings() {
+    const stored = await chrome.storage.local.get("settings");
 
-  if (!stored.settings) {
-    await chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
-    return { ...DEFAULT_SETTINGS };
+    if (!stored.settings) {
+      await chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
+      return { ...DEFAULT_SETTINGS };
+    }
+
+    return { ...DEFAULT_SETTINGS, ...stored.settings };
   }
 
-  return { ...DEFAULT_SETTINGS, ...stored.settings };
+  static async saveSettings(settings) {
+    await chrome.storage.local.set({ settings });
+    return settings;
+  }
+
+  static async loadSession() {
+    const stored = await chrome.storage.session.get("session");
+    return stored.session ? stored.session : { role: "idle", status: "idle" };
+  }
+
+  static sendMessage(message) {
+    return chrome.runtime.sendMessage(message);
+  }
 }
 
-export async function saveSettings(settings) {
-  await chrome.storage.local.set({ settings });
-  return settings;
+export const loadSettings = () => ExtensionStore.loadSettings();
+export const saveSettings = settings => ExtensionStore.saveSettings(settings);
+export const loadSession = () => ExtensionStore.loadSession();
+export const sendMessage = message => ExtensionStore.sendMessage(message);
+
+export class StatusBadge {
+  static labels = { idle: "Idle", waiting: "Waiting for viewer", "awaiting-approval": "Approval needed", connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", error: "Error", joining: "Joining", "waiting-approval": "Waiting for host approval" };
+
+  constructor(pill, text) {
+    this.pill = pill;
+    this.text = text;
+  }
+
+  render(status) {
+    this.pill.dataset.status = status;
+    this.text.textContent = StatusBadge.labels[status] ? StatusBadge.labels[status] : status;
+  }
 }
 
-export async function loadSession() {
-  const stored = await chrome.storage.session.get("session");
-  return stored.session ? stored.session : { role: "idle", status: "idle" };
-}
+export class AlertBox {
+  constructor(element) {
+    this.element = element;
+    this.hideTimer = null;
+  }
 
-export function sendMessage(message) {
-  return chrome.runtime.sendMessage(message);
-}
+  show(message, autoHideMs = 0) {
+    clearTimeout(this.hideTimer);
+    this.element.textContent = message;
+    this.element.classList.remove("d-none");
 
-export function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
-}
+    if (autoHideMs > 0) {
+      this.hideTimer = setTimeout(() => this.element.classList.add("d-none"), autoHideMs);
+    }
+  }
 
-export function nowTime() {
-  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  clear() {
+    clearTimeout(this.hideTimer);
+    this.element.textContent = "";
+    this.element.classList.add("d-none");
+  }
 }

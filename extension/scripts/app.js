@@ -1,194 +1,309 @@
-import { DEFAULT_SETTINGS, escapeHtml, loadSession, loadSettings, saveSettings, sendMessage } from "./common.js";
+import { AlertBox, DEFAULT_SETTINGS, ExtensionStore, StatusBadge } from "./common.js";
 import { normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl } from "./core.js";
 import { contentRect, formatBitrate, formatBytes, modifierMask, normalizedPoint, serverHealthUrl, signalingUrl } from "./protocol.js";
 
-const el = id => document.getElementById(id);
-let settings = { ...DEFAULT_SETTINGS };
-let session = { role: "idle", status: "idle" };
-let viewer = { socket: null, peer: null, channel: null, room: "", status: "idle", reconnectAttempt: 0, reconnectTimer: null, statsTimer: null, lastBytes: 0, lastStatsAt: 0, pingTimer: null };
-window.__vimirrorViewer = viewer;
-let relay = { active: false, mediaSource: null, sourceBuffer: null, queue: [], bytes: 0, objectUrl: "" };
-
-function showError(error) {
-  el("error").classList.remove("d-none"); el("error").textContent = error;
-}
-
-function clearError() {
-  el("error").classList.add("d-none"); el("error").textContent = "";
-}
-
-function showNotice(message) {
-  el("notice").classList.remove("d-none"); el("notice").textContent = message;
-  setTimeout(() => el("notice").classList.add("d-none"), 3500);
-}
-
-function statusLabel(status) {
-  const labels = { idle: "Idle", waiting: "Waiting for viewer", "awaiting-approval": "Approval needed", connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", error: "Error", joining: "Joining", "waiting-approval": "Waiting for host approval" };
-  return labels[status] ? labels[status] : status;
-}
-
-function currentStatus() {
-  return viewer.status !== "idle" ? viewer.status : session.status;
-}
-
-function renderSession() {
-  const status = currentStatus();
-  el("status-text").textContent = statusLabel(status);
-  el("status-pill").className = `status-pill status-${status}`;
-  el("host-room").classList.toggle("d-none", !session.room);
-  el("room-code").textContent = session.room ? session.room : "----";
-  el("approval-box").classList.toggle("d-none", session.status !== "awaiting-approval");
-  el("approval-text").textContent = session.peerName ? `${session.peerName} wants to watch your shared tab.` : "A viewer wants to watch your shared tab.";
-  el("stop-host").classList.toggle("d-none", session.role !== "host");
-  el("control-toggle").checked = session.controlEnabled !== false;
-  el("stat-role").textContent = viewer.status !== "idle" ? "Viewer" : session.role === "host" ? "Host" : "Idle";
-  el("stat-state").textContent = statusLabel(status);
-  el("stat-peer").textContent = session.peerName ? session.peerName : viewer.room ? `Room ${viewer.room}` : "None";
-
-  if (session.stats) {
-    renderStats(session.stats);
-  }
-}
-
-function renderStats(stats) {
-  el("stat-bitrate").textContent = stats.bitrate ? formatBitrate(stats.bitrate) : "-";
-  el("stat-fps").textContent = stats.fps ? `${Math.round(stats.fps)} fps` : "-";
-  el("stat-resolution").textContent = stats.width ? `${stats.width}x${stats.height}` : "-";
-  el("stat-rtt").textContent = stats.rtt ? `${stats.rtt} ms` : "-";
-  el("stat-bytes").textContent = stats.bytes ? formatBytes(stats.bytes) : "-";
-}
-
-async function renderLog() {
-  const stored = await chrome.storage.session.get("log");
-  const log = stored.log ? stored.log : [];
-  el("log-list").innerHTML = log.slice().reverse().map(entry => `<li>${escapeHtml(new Date(entry.at).toLocaleTimeString())} - ${escapeHtml(entry.message)}</li>`).join("");
-}
-
-function fillSettings() {
-  el("server-url").value = settings.serverUrl;
-  el("display-name").value = settings.displayName;
-  el("quality").value = settings.quality;
-  el("host-quality").value = settings.quality;
-  el("viewer-quality").value = settings.quality;
-  el("ice-servers").value = settings.iceServers;
-  el("capture-audio").checked = settings.captureAudio;
-  el("control-default").checked = settings.controlEnabled;
-  el("auto-reconnect").checked = settings.autoReconnect;
-  el("auto-approve-reconnect").checked = settings.autoApproveReconnect;
-  el("allow-relay-fallback").checked = settings.allowRelayFallback;
-}
-
-function readSettings() {
-  return {
-    serverUrl: el("server-url").value.trim(),
-    displayName: el("display-name").value.trim(),
-    quality: el("quality").value,
-    iceServers: el("ice-servers").value.trim(),
-    captureAudio: el("capture-audio").checked,
-    controlEnabled: el("control-default").checked,
-    autoReconnect: el("auto-reconnect").checked,
-    autoApproveReconnect: el("auto-approve-reconnect").checked,
-    allowRelayFallback: el("allow-relay-fallback").checked
-  };
-}
-
-async function requestServerPermission(serverUrl) {
-  const url = new URL(serverUrl);
-
-  if (url.hostname === "127.0.0.1" || url.hostname === "localhost") {
-    return;
+class ViewerSession {
+  constructor(refs, callbacks) {
+    this.refs = refs;
+    this.callbacks = callbacks;
+    this.socket = null;
+    this.peer = null;
+    this.channel = null;
+    this.room = "";
+    this.status = "idle";
+    this.reconnectAttempt = 0;
+    this.reconnectTimer = null;
+    this.statsTimer = null;
+    this.lastBytes = 0;
+    this.lastStatsAt = 0;
+    this.pingTimer = null;
+    this.relay = { active: false, mediaSource: null, sourceBuffer: null, queue: [], bytes: 0, objectUrl: "" };
   }
 
-  const scheme = url.protocol === "wss:" ? "https" : "http";
-  const granted = await chrome.permissions.request({ origins: [`${scheme}://${url.hostname}/*`] });
-
-  if (!granted) {
-    throw new Error("permission for the remote server was not granted");
-  }
-}
-
-function iceServers() {
-  if (!settings.iceServers.trim()) {
-    return [];
+  setStatus(status, emptyText) {
+    this.status = status;
+    this.callbacks.onStatusChange(status, emptyText);
   }
 
-  return settings.iceServers.split(",").map(url => ({ urls: url.trim() })).filter(server => server.urls);
-}
+  iceServers() {
+    const settings = this.callbacks.getSettings();
 
-function sendSignal(data) {
-  if (viewer.socket && viewer.socket.readyState === WebSocket.OPEN) {
-    viewer.socket.send(JSON.stringify({ type: "signal", data }));
-  }
-}
+    if (!settings.iceServers.trim()) {
+      return [];
+    }
 
-function setViewerStatus(status, emptyText) {
-  viewer.status = status;
-
-  if (emptyText) {
-    el("viewer-empty-text").textContent = emptyText;
+    return settings.iceServers.split(",").map(url => ({ urls: url.trim() })).filter(server => server.urls);
   }
 
-  el("join").classList.toggle("d-none", status !== "idle");
-  el("leave").classList.toggle("d-none", status === "idle");
-  el("reconnect").classList.toggle("d-none", status !== "error");
-  renderSession();
-}
-
-function closeViewerPeer() {
-  clearInterval(viewer.statsTimer);
-  clearInterval(viewer.pingTimer);
-
-  if (viewer.channel) {
-    viewer.channel.close();
-    viewer.channel = null;
+  sendSignal(data) {
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ type: "signal", data }));
+    }
   }
 
-  if (viewer.peer) {
-    viewer.peer.close();
-    viewer.peer = null;
+  sendInput(event) {
+    if (this.channel && this.channel.readyState === "open") {
+      this.channel.send(JSON.stringify({ kind: "input", ...event }));
+    } else if (this.relay.active) {
+      this.sendSignal({ kind: "input", ...event });
+    }
   }
 
-  const video = el("viewer-video");
-  video.srcObject = null;
-  video.removeAttribute("src");
-  relay.active = false;
-  relay.sourceBuffer = null;
-  relay.queue = [];
-
-  if (relay.objectUrl) {
-    URL.revokeObjectURL(relay.objectUrl);
-    relay.objectUrl = "";
+  sendQuality(preset) {
+    if (this.channel && this.channel.readyState === "open") {
+      this.channel.send(JSON.stringify({ kind: "quality", preset }));
+    } else if (this.relay.active) {
+      this.sendSignal({ kind: "quality", preset });
+    }
   }
 
-  relay.mediaSource = null;
-  el("viewer-stage").classList.remove("has-video");
-}
-
-function leaveViewer() {
-  clearTimeout(viewer.reconnectTimer);
-  sendSignal({ kind: "bye" });
-  closeViewerPeer();
-
-  if (viewer.socket) {
-    viewer.socket.close();
-    viewer.socket = null;
+  pointerPoint(event) {
+    const bounds = this.refs.stage.getBoundingClientRect();
+    const rect = contentRect(bounds.width, bounds.height, this.refs.video.videoWidth, this.refs.video.videoHeight);
+    return normalizedPoint(event.clientX - bounds.left, event.clientY - bounds.top, rect);
   }
 
-  viewer.room = "";
-  setViewerStatus("idle", "Enter a room code to watch a mirrored tab.");
-}
+  closePeer() {
+    clearInterval(this.statsTimer);
+    clearInterval(this.pingTimer);
 
-function startViewerStats() {
-  clearInterval(viewer.statsTimer);
-  viewer.lastBytes = 0;
-  viewer.lastStatsAt = Date.now();
+    if (this.channel) {
+      this.channel.close();
+      this.channel = null;
+    }
 
-  viewer.statsTimer = setInterval(async () => {
-    if (!viewer.peer) {
+    if (this.peer) {
+      this.peer.close();
+      this.peer = null;
+    }
+
+    this.refs.video.srcObject = null;
+    this.refs.video.removeAttribute("src");
+    this.relay.active = false;
+    this.relay.sourceBuffer = null;
+    this.relay.queue = [];
+
+    if (this.relay.objectUrl) {
+      URL.revokeObjectURL(this.relay.objectUrl);
+      this.relay.objectUrl = "";
+    }
+
+    this.relay.mediaSource = null;
+    this.refs.stage.classList.remove("has-video");
+  }
+
+  leave() {
+    clearTimeout(this.reconnectTimer);
+    this.sendSignal({ kind: "bye" });
+    this.closePeer();
+
+    if (this.socket) {
+      this.socket.close();
+      this.socket = null;
+    }
+
+    this.room = "";
+    this.setStatus("idle", "Enter a room code to watch a mirrored tab.");
+  }
+
+  async join(room) {
+    this.callbacks.clearError();
+    const normalized = normalizeRoomCode(room);
+
+    if (!validateRoomCode(normalized)) {
+      throw new Error("room code is not valid");
+    }
+
+    const settings = this.callbacks.getSettings();
+    const name = sanitizeDisplayName(settings.displayName);
+    this.room = normalized;
+    this.setStatus("joining", "Connecting to the ViMirror server...");
+    this.socket = new WebSocket(signalingUrl(settings.serverUrl, normalized, "viewer", name));
+    this.socket.binaryType = "arraybuffer";
+    this.socket.addEventListener("open", () => this.onSocketOpen(name));
+    this.socket.addEventListener("message", event => this.onSocketMessage(event, name));
+    this.socket.addEventListener("close", () => this.onSocketClose());
+  }
+
+  onSocketOpen(name) {
+    this.reconnectAttempt = 0;
+    this.setStatus("waiting-approval", "Waiting for the host to approve...");
+    this.sendSignal({ kind: "join-request", name });
+  }
+
+  async onSocketMessage(event, name) {
+    if (event.data instanceof ArrayBuffer) {
+      this.appendRelayChunk(event.data);
       return;
     }
 
-    const stats = await viewer.peer.getStats();
+    const message = JSON.parse(event.data);
+
+    if (message.type === "peer-joined") {
+      this.sendSignal({ kind: "join-request", name });
+    } else if (message.type === "peer-left") {
+      this.closePeer();
+      this.setStatus("waiting-approval", "Host left. Waiting for the host to return...");
+    } else if (message.type === "error") {
+      this.setStatus("error", message.message);
+      this.callbacks.onError(message.message);
+    } else if (message.type === "signal") {
+      await this.onSignal(message.data);
+    }
+  }
+
+  async onSignal(data) {
+    if (data.kind === "join-approved") {
+      this.setStatus("connecting", "Approved. Connecting video...");
+    } else if (data.kind === "join-rejected") {
+      this.leave();
+      this.callbacks.onError("The host rejected the join request.");
+    } else if (data.kind === "relay-start") {
+      this.startRelayPlayback(data.mimeType);
+    } else if (data.kind === "control-state" || data.kind === "pong") {
+      this.onControlMessage(data);
+    } else if (data.kind === "offer") {
+      await this.handleOffer(data.sdp);
+    } else if (data.kind === "ice" && this.peer) {
+      await this.peer.addIceCandidate(data.candidate);
+    } else if (data.kind === "bye") {
+      this.closePeer();
+      this.setStatus("waiting-approval", "Host stopped sharing.");
+    }
+  }
+
+  onSocketClose() {
+    if (!this.room || this.status === "idle") {
+      return;
+    }
+
+    if (!this.callbacks.getSettings().autoReconnect) {
+      this.setStatus("error", "Server connection lost.");
+      return;
+    }
+
+    this.reconnectAttempt += 1;
+    const delay = reconnectDelayMs(this.reconnectAttempt);
+    this.setStatus("reconnecting", `Server connection lost, retrying in ${Math.round(delay / 1000)}s...`);
+    this.reconnectTimer = setTimeout(() => this.join(this.room).catch(error => this.callbacks.onError(error.message)), delay);
+  }
+
+  onControlMessage(message) {
+    if (message.kind === "control-state") {
+      this.callbacks.onControlState(message.enabled);
+    } else if (message.kind === "pong") {
+      this.callbacks.onLatency(Date.now() - message.at);
+    }
+  }
+
+  async handleOffer(sdp) {
+    this.closePeer();
+    this.peer = new RTCPeerConnection({ iceServers: this.iceServers() });
+    this.peer.addEventListener("track", event => this.onPeerTrack(event));
+    this.peer.addEventListener("datachannel", event => this.onDataChannel(event));
+    this.peer.addEventListener("icecandidate", event => this.onIceCandidate(event));
+    this.peer.addEventListener("connectionstatechange", () => this.onConnectionStateChange());
+    await this.peer.setRemoteDescription({ type: "offer", sdp });
+    const answer = await this.peer.createAnswer();
+    await this.peer.setLocalDescription(answer);
+    this.sendSignal({ kind: "answer", sdp: answer.sdp });
+    setTimeout(() => this.requestRelayFallback(), 8000);
+  }
+
+  onPeerTrack(event) {
+    this.refs.video.srcObject = event.streams[0];
+    this.refs.stage.classList.add("has-video");
+    this.setStatus("live");
+    this.startStats();
+  }
+
+  onDataChannel(event) {
+    this.channel = event.channel;
+    this.channel.addEventListener("message", channelEvent => this.onControlMessage(JSON.parse(channelEvent.data)));
+    this.channel.addEventListener("open", () => this.onChannelOpen());
+  }
+
+  onChannelOpen() {
+    this.channel.send(JSON.stringify({ kind: "quality", preset: this.callbacks.getViewerQuality() }));
+    clearInterval(this.pingTimer);
+    this.pingTimer = setInterval(() => {
+      if (this.channel && this.channel.readyState === "open") {
+        this.channel.send(JSON.stringify({ kind: "ping", at: Date.now() }));
+      }
+    }, 3000);
+  }
+
+  onIceCandidate(event) {
+    if (event.candidate) {
+      this.sendSignal({ kind: "ice", candidate: event.candidate.toJSON() });
+    }
+  }
+
+  onConnectionStateChange() {
+    if (this.peer && this.peer.connectionState === "failed") {
+      this.setStatus("error", "Connection failed. Reconnect or ask the host to share again.");
+    }
+  }
+
+  requestRelayFallback() {
+    if (this.peer && this.peer.connectionState !== "connected" && this.callbacks.getSettings().allowRelayFallback && !this.relay.active) {
+      this.setStatus("connecting", "Peer to peer is blocked, relaying through the server...");
+      this.sendSignal({ kind: "relay-request" });
+    }
+  }
+
+  startRelayPlayback(mimeType) {
+    this.closePeer();
+    this.relay.active = true;
+    this.relay.bytes = 0;
+    this.relay.mediaSource = new MediaSource();
+    this.relay.objectUrl = URL.createObjectURL(this.relay.mediaSource);
+    this.refs.video.src = this.relay.objectUrl;
+    this.relay.mediaSource.addEventListener("sourceopen", () => this.onRelaySourceOpen(mimeType), { once: true });
+    this.refs.stage.classList.add("has-video");
+    this.setStatus("live");
+    this.refs.video.play().catch(() => {});
+    this.startStats();
+  }
+
+  onRelaySourceOpen(mimeType) {
+    this.relay.sourceBuffer = this.relay.mediaSource.addSourceBuffer(mimeType);
+    this.relay.sourceBuffer.mode = "sequence";
+    this.relay.sourceBuffer.addEventListener("updateend", this.pumpRelayQueue);
+    this.pumpRelayQueue();
+  }
+
+  appendRelayChunk(chunk) {
+    this.relay.bytes += chunk.byteLength;
+    this.relay.queue.push(chunk);
+    this.pumpRelayQueue();
+  }
+
+  pumpRelayQueue = () => {
+    if (!this.relay.sourceBuffer || this.relay.sourceBuffer.updating || this.relay.queue.length === 0) {
+      return;
+    }
+
+    try {
+      this.relay.sourceBuffer.appendBuffer(this.relay.queue.shift());
+    } catch (error) {
+      this.callbacks.onError(`Relay playback failed: ${error.message}`);
+    }
+  };
+
+  startStats() {
+    clearInterval(this.statsTimer);
+    this.lastBytes = 0;
+    this.lastStatsAt = Date.now();
+    this.statsTimer = setInterval(() => this.collectStats(), 2000);
+  }
+
+  async collectStats() {
+    if (!this.peer) {
+      return;
+    }
+
+    const stats = await this.peer.getStats();
     let bytes = 0;
     let fps = 0;
     let width = 0;
@@ -209,422 +324,465 @@ function startViewerStats() {
     });
 
     const now = Date.now();
-    const bitrate = viewer.lastBytes && now > viewer.lastStatsAt ? (bytes - viewer.lastBytes) * 8 * 1000 / (now - viewer.lastStatsAt) : 0;
-    viewer.lastBytes = bytes;
-    viewer.lastStatsAt = now;
-    renderStats({ bitrate, fps, width, height, rtt, bytes });
-  }, 2000);
-}
-
-
-function appendRelayChunk(chunk) {
-  relay.bytes += chunk.byteLength;
-  relay.queue.push(chunk);
-  pumpRelayQueue();
-}
-
-function pumpRelayQueue() {
-  if (!relay.sourceBuffer || relay.sourceBuffer.updating || relay.queue.length === 0) {
-    return;
-  }
-
-  try {
-    relay.sourceBuffer.appendBuffer(relay.queue.shift());
-  } catch (error) {
-    showError(`Relay playback failed: ${error.message}`);
+    const bitrate = this.lastBytes && now > this.lastStatsAt ? (bytes - this.lastBytes) * 8 * 1000 / (now - this.lastStatsAt) : 0;
+    this.lastBytes = bytes;
+    this.lastStatsAt = now;
+    this.callbacks.onStats({ bitrate, fps, width, height, rtt, bytes });
   }
 }
 
-function startRelayPlayback(mimeType) {
-  closeViewerPeer();
-  relay.active = true;
-  relay.bytes = 0;
-  relay.mediaSource = new MediaSource();
-  relay.objectUrl = URL.createObjectURL(relay.mediaSource);
-  const video = el("viewer-video");
-  video.src = relay.objectUrl;
-  relay.mediaSource.addEventListener("sourceopen", () => {
-    relay.sourceBuffer = relay.mediaSource.addSourceBuffer(mimeType);
-    relay.sourceBuffer.mode = "sequence";
-    relay.sourceBuffer.addEventListener("updateend", pumpRelayQueue);
-    pumpRelayQueue();
-  }, { once: true });
-  el("viewer-stage").classList.add("has-video");
-  setViewerStatus("live");
-  video.play().catch(() => {});
-  startViewerStats();
-}
+class SettingsForm {
+  constructor(refs, callbacks) {
+    this.refs = refs;
+    this.callbacks = callbacks;
+  }
 
-async function handleOffer(sdp) {
-  closeViewerPeer();
-  viewer.peer = new RTCPeerConnection({ iceServers: iceServers() });
+  bindEvents() {
+    this.refs.settingsForm.addEventListener("submit", this.onSubmit);
+    this.refs.testServer.addEventListener("click", this.onTestClick);
+    this.refs.resetSettings.addEventListener("click", this.onResetClick);
+  }
 
-  viewer.peer.addEventListener("track", event => {
-    const video = el("viewer-video");
-    video.srcObject = event.streams[0];
-    el("viewer-stage").classList.add("has-video");
-    setViewerStatus("live");
-    startViewerStats();
-  });
+  fill(settings) {
+    this.refs.serverUrl.value = settings.serverUrl;
+    this.refs.displayName.value = settings.displayName;
+    this.refs.quality.value = settings.quality;
+    this.refs.hostQuality.value = settings.quality;
+    this.refs.viewerQuality.value = settings.quality;
+    this.refs.iceServers.value = settings.iceServers;
+    this.refs.captureAudio.checked = settings.captureAudio;
+    this.refs.controlDefault.checked = settings.controlEnabled;
+    this.refs.autoReconnect.checked = settings.autoReconnect;
+    this.refs.autoApproveReconnect.checked = settings.autoApproveReconnect;
+    this.refs.allowRelayFallback.checked = settings.allowRelayFallback;
+  }
 
-  viewer.peer.addEventListener("datachannel", event => {
-    viewer.channel = event.channel;
-    viewer.channel.addEventListener("message", channelEvent => {
-      const message = JSON.parse(channelEvent.data);
+  read() {
+    return {
+      serverUrl: this.refs.serverUrl.value.trim(),
+      displayName: this.refs.displayName.value.trim(),
+      quality: this.refs.quality.value,
+      iceServers: this.refs.iceServers.value.trim(),
+      captureAudio: this.refs.captureAudio.checked,
+      controlEnabled: this.refs.controlDefault.checked,
+      autoReconnect: this.refs.autoReconnect.checked,
+      autoApproveReconnect: this.refs.autoApproveReconnect.checked,
+      allowRelayFallback: this.refs.allowRelayFallback.checked
+    };
+  }
 
-      if (message.kind === "control-state") {
-        el("control-state").textContent = message.enabled ? "Control allowed" : "View only";
-        el("control-state").className = message.enabled ? "badge text-bg-success" : "badge text-bg-secondary";
-      } else if (message.kind === "pong") {
-        el("latency").textContent = `${Date.now() - message.at} ms control latency`;
+  async requestServerPermission(serverUrl) {
+    const url = new URL(serverUrl);
+
+    if (url.hostname === "127.0.0.1" || url.hostname === "localhost") {
+      return;
+    }
+
+    const scheme = url.protocol === "wss:" ? "https" : "http";
+    const granted = await chrome.permissions.request({ origins: [`${scheme}://${url.hostname}/*`] });
+
+    if (!granted) {
+      throw new Error("permission for the remote server was not granted");
+    }
+  }
+
+  onSubmit = async event => {
+    event.preventDefault();
+    this.callbacks.clearError();
+
+    try {
+      const next = this.read();
+
+      if (!validateServerUrl(next.serverUrl)) {
+        throw new Error("server URL must start with ws:// or wss:// and include a host");
       }
-    });
 
-    viewer.channel.addEventListener("open", () => {
-      viewer.channel.send(JSON.stringify({ kind: "quality", preset: el("viewer-quality").value }));
-      clearInterval(viewer.pingTimer);
-      viewer.pingTimer = setInterval(() => {
-        if (viewer.channel && viewer.channel.readyState === "open") {
-          viewer.channel.send(JSON.stringify({ kind: "ping", at: Date.now() }));
-        }
-      }, 3000);
-    });
-  });
-
-  viewer.peer.addEventListener("icecandidate", event => {
-    if (event.candidate) {
-      sendSignal({ kind: "ice", candidate: event.candidate.toJSON() });
+      next.displayName = sanitizeDisplayName(next.displayName);
+      await this.requestServerPermission(next.serverUrl);
+      const saved = await ExtensionStore.saveSettings(next);
+      this.callbacks.onSaved(saved);
+      this.fill(saved);
+      this.callbacks.onNotice("Settings saved.");
+    } catch (error) {
+      this.callbacks.onError(error.message);
     }
-  });
+  };
 
-  viewer.peer.addEventListener("connectionstatechange", () => {
-    if (viewer.peer && viewer.peer.connectionState === "failed") {
-      setViewerStatus("error", "Connection failed. Reconnect or ask the host to share again.");
-    }
-  });
+  onTestClick = async () => {
+    this.callbacks.clearError();
 
-  await viewer.peer.setRemoteDescription({ type: "offer", sdp });
-  const answer = await viewer.peer.createAnswer();
-  await viewer.peer.setLocalDescription(answer);
-  sendSignal({ kind: "answer", sdp: answer.sdp });
-  setTimeout(() => {
-    if (viewer.peer && viewer.peer.connectionState !== "connected" && settings.allowRelayFallback && !relay.active) {
-      setViewerStatus("connecting", "Peer to peer is blocked, relaying through the server...");
-      sendSignal({ kind: "relay-request" });
-    }
-  }, 8000);
-}
+    try {
+      const next = this.read();
+      await this.requestServerPermission(next.serverUrl);
+      const response = await fetch(serverHealthUrl(next.serverUrl));
 
-async function joinViewer(room) {
-  clearError();
-  const normalized = normalizeRoomCode(room);
-
-  if (!validateRoomCode(normalized)) {
-    throw new Error("room code is not valid");
-  }
-
-  const name = sanitizeDisplayName(settings.displayName);
-  viewer.room = normalized;
-  setViewerStatus("joining", "Connecting to the ViMirror server...");
-  viewer.socket = new WebSocket(signalingUrl(settings.serverUrl, normalized, "viewer", name));
-  viewer.socket.binaryType = "arraybuffer";
-
-  viewer.socket.addEventListener("open", () => {
-    viewer.reconnectAttempt = 0;
-    setViewerStatus("waiting-approval", "Waiting for the host to approve...");
-    sendSignal({ kind: "join-request", name });
-  });
-
-  viewer.socket.addEventListener("message", async event => {
-    if (event.data instanceof ArrayBuffer) {
-      appendRelayChunk(event.data);
-      return;
-    }
-
-    const message = JSON.parse(event.data);
-
-    if (message.type === "peer-joined") {
-      sendSignal({ kind: "join-request", name });
-    } else if (message.type === "peer-left") {
-      closeViewerPeer();
-      setViewerStatus("waiting-approval", "Host left. Waiting for the host to return...");
-    } else if (message.type === "error") {
-      setViewerStatus("error", message.message);
-      showError(message.message);
-    } else if (message.type === "signal") {
-      const data = message.data;
-
-      if (data.kind === "join-approved") {
-        setViewerStatus("connecting", "Approved. Connecting video...");
-      } else if (data.kind === "join-rejected") {
-        leaveViewer();
-        showError("The host rejected the join request.");
-      } else if (data.kind === "relay-start") {
-        startRelayPlayback(data.mimeType);
-      } else if (data.kind === "control-state") {
-        el("control-state").textContent = data.enabled ? "Control allowed" : "View only";
-        el("control-state").className = data.enabled ? "badge text-bg-success" : "badge text-bg-secondary";
-      } else if (data.kind === "pong") {
-        el("latency").textContent = `${Date.now() - data.at} ms control latency`;
-      } else if (data.kind === "offer") {
-        await handleOffer(data.sdp);
-      } else if (data.kind === "ice" && viewer.peer) {
-        await viewer.peer.addIceCandidate(data.candidate);
-      } else if (data.kind === "bye") {
-        closeViewerPeer();
-        setViewerStatus("waiting-approval", "Host stopped sharing.");
+      if (!response.ok) {
+        throw new Error(`server answered HTTP ${response.status}`);
       }
-    }
-  });
 
-  viewer.socket.addEventListener("close", async () => {
-    if (!viewer.room || viewer.status === "idle") {
+      this.callbacks.onNotice("Server is reachable.");
+    } catch (error) {
+      this.callbacks.onError(`Server test failed: ${error.message}`);
+    }
+  };
+
+  onResetClick = async () => {
+    const saved = await ExtensionStore.saveSettings({ ...DEFAULT_SETTINGS });
+    this.callbacks.onSaved(saved);
+    this.fill(saved);
+    this.callbacks.onNotice("Settings reset.");
+  };
+}
+
+class AppPage {
+  constructor() {
+    this.refs = {
+      statusPill: document.getElementById("status-pill"),
+      statusText: document.getElementById("status-text"),
+      error: document.getElementById("error"),
+      notice: document.getElementById("notice"),
+      hostRoom: document.getElementById("host-room"),
+      roomCode: document.getElementById("room-code"),
+      copyRoom: document.getElementById("copy-room"),
+      approvalBox: document.getElementById("approval-box"),
+      approvalText: document.getElementById("approval-text"),
+      approve: document.getElementById("approve"),
+      reject: document.getElementById("reject"),
+      controlToggle: document.getElementById("control-toggle"),
+      hostQuality: document.getElementById("host-quality"),
+      stopHost: document.getElementById("stop-host"),
+      joinCode: document.getElementById("join-code"),
+      join: document.getElementById("join"),
+      leave: document.getElementById("leave"),
+      stage: document.getElementById("viewer-stage"),
+      video: document.getElementById("viewer-video"),
+      viewerEmptyText: document.getElementById("viewer-empty-text"),
+      viewerQuality: document.getElementById("viewer-quality"),
+      fullscreen: document.getElementById("fullscreen"),
+      mute: document.getElementById("mute"),
+      snapshot: document.getElementById("snapshot"),
+      reconnect: document.getElementById("reconnect"),
+      controlState: document.getElementById("control-state"),
+      latency: document.getElementById("latency"),
+      settingsForm: document.getElementById("settings-form"),
+      serverUrl: document.getElementById("server-url"),
+      displayName: document.getElementById("display-name"),
+      quality: document.getElementById("quality"),
+      iceServers: document.getElementById("ice-servers"),
+      captureAudio: document.getElementById("capture-audio"),
+      controlDefault: document.getElementById("control-default"),
+      autoReconnect: document.getElementById("auto-reconnect"),
+      allowRelayFallback: document.getElementById("allow-relay-fallback"),
+      autoApproveReconnect: document.getElementById("auto-approve-reconnect"),
+      testServer: document.getElementById("test-server"),
+      resetSettings: document.getElementById("reset-settings"),
+      copyDiagnostics: document.getElementById("copy-diagnostics"),
+      statRole: document.getElementById("stat-role"),
+      statState: document.getElementById("stat-state"),
+      statPeer: document.getElementById("stat-peer"),
+      statBitrate: document.getElementById("stat-bitrate"),
+      statFps: document.getElementById("stat-fps"),
+      statResolution: document.getElementById("stat-resolution"),
+      statRtt: document.getElementById("stat-rtt"),
+      statBytes: document.getElementById("stat-bytes"),
+      logList: document.getElementById("log-list")
+    };
+    this.settings = { ...DEFAULT_SETTINGS };
+    this.session = { role: "idle", status: "idle" };
+    this.lastMoveAt = 0;
+    this.statusBadge = new StatusBadge(this.refs.statusPill, this.refs.statusText);
+    this.errorAlert = new AlertBox(this.refs.error);
+    this.noticeAlert = new AlertBox(this.refs.notice);
+    this.viewer = new ViewerSession({ stage: this.refs.stage, video: this.refs.video }, {
+      getSettings: () => this.settings,
+      getViewerQuality: () => this.refs.viewerQuality.value,
+      clearError: () => this.errorAlert.clear(),
+      onError: message => this.errorAlert.show(message),
+      onStatusChange: (status, emptyText) => this.onViewerStatusChange(status, emptyText),
+      onStats: stats => this.renderStats(stats),
+      onControlState: enabled => this.onControlState(enabled),
+      onLatency: latencyMs => this.onLatency(latencyMs)
+    });
+    this.settingsForm = new SettingsForm(this.refs, {
+      clearError: () => this.errorAlert.clear(),
+      onError: message => this.errorAlert.show(message),
+      onNotice: message => this.noticeAlert.show(message, 3500),
+      onSaved: settings => this.settings = settings
+    });
+  }
+
+  async init() {
+    this.bindEvents();
+    this.settings = await ExtensionStore.loadSettings();
+    this.session = await ExtensionStore.loadSession();
+    this.settingsForm.fill(this.settings);
+    this.renderSession();
+    await this.renderLog();
+    window.lucide.createIcons();
+    const params = new URLSearchParams(location.search);
+
+    if (params.has("room")) {
+      this.refs.joinCode.value = params.get("room");
+    }
+  }
+
+  bindEvents() {
+    this.bindHostControls();
+    this.bindViewerControls();
+    this.bindStageInput();
+    this.settingsForm.bindEvents();
+    this.refs.copyDiagnostics.addEventListener("click", this.onCopyDiagnosticsClick);
+    chrome.storage.session.onChanged.addListener(this.onStorageChanged);
+  }
+
+  bindHostControls() {
+    this.refs.approve.addEventListener("click", this.onApproveClick);
+    this.refs.reject.addEventListener("click", this.onRejectClick);
+    this.refs.stopHost.addEventListener("click", this.onStopHostClick);
+    this.refs.copyRoom.addEventListener("click", this.onCopyRoomClick);
+    this.refs.controlToggle.addEventListener("change", this.onControlToggleChange);
+    this.refs.hostQuality.addEventListener("change", this.onHostQualityChange);
+  }
+
+  bindViewerControls() {
+    this.refs.join.addEventListener("click", this.onJoinClick);
+    this.refs.joinCode.addEventListener("keydown", this.onJoinCodeKeydown);
+    this.refs.leave.addEventListener("click", this.onLeaveClick);
+    this.refs.reconnect.addEventListener("click", this.onReconnectClick);
+    this.refs.viewerQuality.addEventListener("change", this.onViewerQualityChange);
+    this.refs.fullscreen.addEventListener("click", this.onFullscreenClick);
+    this.refs.mute.addEventListener("click", this.onMuteClick);
+    this.refs.snapshot.addEventListener("click", this.onSnapshotClick);
+  }
+
+  bindStageInput() {
+    for (const name of ["click", "dblclick", "contextmenu"]) {
+      this.refs.stage.addEventListener(name, this.onStageClick);
+    }
+
+    this.refs.stage.addEventListener("mousemove", this.onStageMouseMove);
+    this.refs.stage.addEventListener("wheel", this.onStageWheel);
+
+    for (const name of ["keydown", "keyup"]) {
+      this.refs.stage.addEventListener(name, this.onStageKey);
+    }
+  }
+
+  currentStatus() {
+    return this.viewer.status !== "idle" ? this.viewer.status : this.session.status;
+  }
+
+  renderSession() {
+    const status = this.currentStatus();
+    this.statusBadge.render(status);
+    this.refs.hostRoom.classList.toggle("d-none", !this.session.room);
+    this.refs.roomCode.textContent = this.session.room ? this.session.room : "----";
+    this.refs.approvalBox.classList.toggle("d-none", this.session.status !== "awaiting-approval");
+    this.refs.approvalText.textContent = this.session.peerName ? `${this.session.peerName} wants to watch your shared tab.` : "A viewer wants to watch your shared tab.";
+    this.refs.stopHost.classList.toggle("d-none", this.session.role !== "host");
+    this.refs.controlToggle.checked = this.session.controlEnabled !== false;
+    this.refs.statRole.textContent = this.viewer.status !== "idle" ? "Viewer" : this.session.role === "host" ? "Host" : "Idle";
+    this.refs.statState.textContent = StatusBadge.labels[status] ? StatusBadge.labels[status] : status;
+    this.refs.statPeer.textContent = this.session.peerName ? this.session.peerName : this.viewer.room ? `Room ${this.viewer.room}` : "None";
+
+    if (this.session.stats) {
+      this.renderStats(this.session.stats);
+    }
+  }
+
+  renderStats(stats) {
+    this.refs.statBitrate.textContent = stats.bitrate ? formatBitrate(stats.bitrate) : "-";
+    this.refs.statFps.textContent = stats.fps ? `${Math.round(stats.fps)} fps` : "-";
+    this.refs.statResolution.textContent = stats.width ? `${stats.width}x${stats.height}` : "-";
+    this.refs.statRtt.textContent = stats.rtt ? `${stats.rtt} ms` : "-";
+    this.refs.statBytes.textContent = stats.bytes ? formatBytes(stats.bytes) : "-";
+  }
+
+  async renderLog() {
+    const stored = await chrome.storage.session.get("log");
+    const log = stored.log ? stored.log : [];
+    const items = log.slice().reverse().map(entry => {
+      const item = document.createElement("li");
+      item.className = "list-group-item bg-transparent px-0 py-1";
+      item.textContent = `${new Date(entry.at).toLocaleTimeString()} - ${entry.message}`;
+      return item;
+    });
+    this.refs.logList.replaceChildren(...items);
+  }
+
+  onViewerStatusChange(status, emptyText) {
+    if (emptyText) {
+      this.refs.viewerEmptyText.textContent = emptyText;
+    }
+
+    this.refs.join.classList.toggle("d-none", status !== "idle");
+    this.refs.leave.classList.toggle("d-none", status === "idle");
+    this.refs.reconnect.classList.toggle("d-none", status !== "error");
+    this.renderSession();
+  }
+
+  onControlState(enabled) {
+    this.refs.controlState.textContent = enabled ? "Control allowed" : "View only";
+    this.refs.controlState.classList.remove("d-none");
+    this.refs.controlState.classList.toggle("text-bg-success", enabled);
+    this.refs.controlState.classList.toggle("text-bg-secondary", !enabled);
+  }
+
+  onLatency(latencyMs) {
+    this.refs.latency.textContent = `${latencyMs} ms control latency`;
+  }
+
+  onJoinClick = async () => {
+    try {
+      await this.viewer.join(this.refs.joinCode.value);
+    } catch (error) {
+      this.errorAlert.show(error.message);
+      this.viewer.setStatus("idle");
+    }
+  };
+
+  onJoinCodeKeydown = event => {
+    if (event.key === "Enter") {
+      this.refs.join.click();
+    }
+  };
+
+  onLeaveClick = () => {
+    this.viewer.leave();
+  };
+
+  onReconnectClick = async () => {
+    const room = this.viewer.room;
+    this.viewer.leave();
+    await this.viewer.join(room);
+  };
+
+  onApproveClick = async () => {
+    await ExtensionStore.sendMessage({ type: "approve-viewer" });
+  };
+
+  onRejectClick = async () => {
+    await ExtensionStore.sendMessage({ type: "reject-viewer" });
+  };
+
+  onStopHostClick = async () => {
+    const response = await ExtensionStore.sendMessage({ type: "stop-host" });
+    this.session = response.session;
+    this.renderSession();
+  };
+
+  onCopyRoomClick = async () => {
+    await navigator.clipboard.writeText(this.session.room);
+    this.noticeAlert.show("Room code copied.", 3500);
+  };
+
+  onControlToggleChange = async event => {
+    await ExtensionStore.sendMessage({ type: "set-control", enabled: event.target.checked });
+  };
+
+  onHostQualityChange = async event => {
+    await ExtensionStore.sendMessage({ type: "set-quality", quality: event.target.value });
+  };
+
+  onViewerQualityChange = event => {
+    this.viewer.sendQuality(event.target.value);
+  };
+
+  onFullscreenClick = async () => {
+    await this.refs.stage.requestFullscreen();
+  };
+
+  onMuteClick = () => {
+    this.refs.video.muted = !this.refs.video.muted;
+    this.refs.mute.innerHTML = this.refs.video.muted ? '<i data-lucide="volume-x"></i> Unmute' : '<i data-lucide="volume-2"></i> Mute';
+    window.lucide.createIcons();
+  };
+
+  onSnapshotClick = () => {
+    if (!this.refs.video.videoWidth) {
+      this.errorAlert.show("No video to snapshot yet.");
       return;
     }
 
-    if (!settings.autoReconnect) {
-      setViewerStatus("error", "Server connection lost.");
+    const canvas = document.createElement("canvas");
+    canvas.width = this.refs.video.videoWidth;
+    canvas.height = this.refs.video.videoHeight;
+    canvas.getContext("2d").drawImage(this.refs.video, 0, 0);
+    const link = document.createElement("a");
+    link.href = canvas.toDataURL("image/png");
+    link.download = `vimirror-${Date.now()}.png`;
+    link.click();
+  };
+
+  onCopyDiagnosticsClick = async () => {
+    const diagnostics = { version: chrome.runtime.getManifest().version, settings: { ...this.settings, iceServers: this.settings.iceServers ? "configured" : "" }, session: this.session, viewerStatus: this.viewer.status, userAgent: navigator.userAgent };
+    await navigator.clipboard.writeText(JSON.stringify(diagnostics, null, 2));
+    this.noticeAlert.show("Diagnostics copied.", 3500);
+  };
+
+  onStageClick = event => {
+    if (this.viewer.status !== "live") {
       return;
     }
 
-    viewer.reconnectAttempt += 1;
-    const delay = reconnectDelayMs(viewer.reconnectAttempt);
-    setViewerStatus("reconnecting", `Server connection lost, retrying in ${Math.round(delay / 1000)}s...`);
-    viewer.reconnectTimer = setTimeout(() => joinViewer(viewer.room).catch(error => showError(error.message)), delay);
-  });
-}
+    event.preventDefault();
+    this.refs.stage.focus();
+    const point = this.viewer.pointerPoint(event);
 
-function sendInput(event) {
-  if (viewer.channel && viewer.channel.readyState === "open") {
-    viewer.channel.send(JSON.stringify({ kind: "input", ...event }));
-  } else if (relay.active) {
-    sendSignal({ kind: "input", ...event });
-  }
-}
+    if (point) {
+      this.viewer.sendInput({ event: event.type === "dblclick" ? "dblclick" : "click", x: point.x, y: point.y, button: event.button });
+    }
+  };
 
-function pointerPoint(event) {
-  const stage = el("viewer-stage");
-  const video = el("viewer-video");
-  const bounds = stage.getBoundingClientRect();
-  const rect = contentRect(bounds.width, bounds.height, video.videoWidth, video.videoHeight);
+  onStageMouseMove = event => {
+    const now = Date.now();
 
-  return normalizedPoint(event.clientX - bounds.left, event.clientY - bounds.top, rect);
-}
-
-el("join").addEventListener("click", async () => {
-  try {
-    await joinViewer(el("join-code").value);
-  } catch (error) {
-    showError(error.message);
-    setViewerStatus("idle");
-  }
-});
-
-el("join-code").addEventListener("keydown", event => {
-  if (event.key === "Enter") {
-    el("join").click();
-  }
-});
-
-el("leave").addEventListener("click", leaveViewer);
-
-el("reconnect").addEventListener("click", async () => {
-  const room = viewer.room;
-  leaveViewer();
-  await joinViewer(room);
-});
-
-el("approve").addEventListener("click", async () => {
-  await sendMessage({ type: "approve-viewer" });
-});
-
-el("reject").addEventListener("click", async () => {
-  await sendMessage({ type: "reject-viewer" });
-});
-
-el("stop-host").addEventListener("click", async () => {
-  const response = await sendMessage({ type: "stop-host" });
-  session = response.session;
-  renderSession();
-});
-
-el("copy-room").addEventListener("click", async () => {
-  await navigator.clipboard.writeText(session.room);
-  showNotice("Room code copied.");
-});
-
-el("control-toggle").addEventListener("change", async event => {
-  await sendMessage({ type: "set-control", enabled: event.target.checked });
-});
-
-el("host-quality").addEventListener("change", async event => {
-  await sendMessage({ type: "set-quality", quality: event.target.value });
-});
-
-el("viewer-quality").addEventListener("change", event => {
-  if (viewer.channel && viewer.channel.readyState === "open") {
-    viewer.channel.send(JSON.stringify({ kind: "quality", preset: event.target.value }));
-  } else if (relay.active) {
-    sendSignal({ kind: "quality", preset: event.target.value });
-  }
-});
-
-el("fullscreen").addEventListener("click", async () => {
-  await el("viewer-stage").requestFullscreen();
-});
-
-el("mute").addEventListener("click", event => {
-  const video = el("viewer-video");
-  video.muted = !video.muted;
-  event.currentTarget.innerHTML = (video.muted ? '<i data-lucide="volume-x"></i> Unmute' : '<i data-lucide="volume-2"></i> Mute');
-  window.lucide.createIcons();
-});
-
-el("snapshot").addEventListener("click", () => {
-  const video = el("viewer-video");
-
-  if (!video.videoWidth) {
-    showError("No video to snapshot yet.");
-    return;
-  }
-
-  const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  canvas.getContext("2d").drawImage(video, 0, 0);
-  const link = document.createElement("a");
-  link.href = canvas.toDataURL("image/png");
-  link.download = `vimirror-${Date.now()}.png`;
-  link.click();
-});
-
-["click", "dblclick", "contextmenu"].forEach(name => el("viewer-stage").addEventListener(name, event => {
-  if (viewer.status !== "live") {
-    return;
-  }
-
-  event.preventDefault();
-  el("viewer-stage").focus();
-  const point = pointerPoint(event);
-
-  if (point) {
-    sendInput({ event: event.type === "dblclick" ? "dblclick" : "click", x: point.x, y: point.y, button: event.button });
-  }
-}));
-
-let lastMoveAt = 0;
-el("viewer-stage").addEventListener("mousemove", event => {
-  const now = Date.now();
-
-  if (viewer.status !== "live" || now - lastMoveAt < 50) {
-    return;
-  }
-
-  lastMoveAt = now;
-  const point = pointerPoint(event);
-
-  if (point) {
-    sendInput({ event: "move", x: point.x, y: point.y });
-  }
-});
-
-el("viewer-stage").addEventListener("wheel", event => {
-  if (viewer.status !== "live") {
-    return;
-  }
-
-  event.preventDefault();
-  const point = pointerPoint(event);
-
-  if (point) {
-    sendInput({ event: "wheel", x: point.x, y: point.y, deltaX: event.deltaX, deltaY: event.deltaY });
-  }
-});
-
-["keydown", "keyup"].forEach(name => el("viewer-stage").addEventListener(name, event => {
-  if (viewer.status !== "live") {
-    return;
-  }
-
-  event.preventDefault();
-  sendInput({ event: "key", key: event.key, code: event.code, down: event.type === "keydown", modifiers: modifierMask(event) });
-}));
-
-el("settings-form").addEventListener("submit", async event => {
-  event.preventDefault();
-  clearError();
-
-  try {
-    const next = readSettings();
-  
-    if (!validateServerUrl(next.serverUrl)) {
-      throw new Error("server URL must start with ws:// or wss:// and include a host");
+    if (this.viewer.status !== "live" || now - this.lastMoveAt < 50) {
+      return;
     }
 
-    next.displayName = sanitizeDisplayName(next.displayName);
-    await requestServerPermission(next.serverUrl);
-    settings = await saveSettings(next);
-    fillSettings();
-    showNotice("Settings saved.");
-  } catch (error) {
-    showError(error.message);
-  }
-});
+    this.lastMoveAt = now;
+    const point = this.viewer.pointerPoint(event);
 
-el("test-server").addEventListener("click", async () => {
-  clearError();
+    if (point) {
+      this.viewer.sendInput({ event: "move", x: point.x, y: point.y });
+    }
+  };
 
-  try {
-    const next = readSettings();
-    await requestServerPermission(next.serverUrl);
-    const response = await fetch(serverHealthUrl(next.serverUrl));
-
-    if (!response.ok) {
-      throw new Error(`server answered HTTP ${response.status}`);
+  onStageWheel = event => {
+    if (this.viewer.status !== "live") {
+      return;
     }
 
-    showNotice("Server is reachable.");
-  } catch (error) {
-    showError(`Server test failed: ${error.message}`);
-  }
-});
+    event.preventDefault();
+    const point = this.viewer.pointerPoint(event);
 
-el("reset-settings").addEventListener("click", async () => {
-  settings = await saveSettings({ ...DEFAULT_SETTINGS });
-  fillSettings();
-  showNotice("Settings reset.");
-});
+    if (point) {
+      this.viewer.sendInput({ event: "wheel", x: point.x, y: point.y, deltaX: event.deltaX, deltaY: event.deltaY });
+    }
+  };
 
-el("copy-diagnostics").addEventListener("click", async () => {
-  const diagnostics = { version: chrome.runtime.getManifest().version, settings: { ...settings, iceServers: settings.iceServers ? "configured" : "" }, session, viewerStatus: viewer.status, userAgent: navigator.userAgent };
-  await navigator.clipboard.writeText(JSON.stringify(diagnostics, null, 2));
-  showNotice("Diagnostics copied.");
-});
+  onStageKey = event => {
+    if (this.viewer.status !== "live") {
+      return;
+    }
 
-chrome.storage.session.onChanged.addListener(async changes => {
-  if (changes.session) {
-    session = changes.session.newValue;
-    renderSession();
-  }
+    event.preventDefault();
+    this.viewer.sendInput({ event: "key", key: event.key, code: event.code, down: event.type === "keydown", modifiers: modifierMask(event) });
+  };
 
-  if (changes.log) {
-    await renderLog();
-  }
-});
+  onStorageChanged = async changes => {
+    if (changes.session) {
+      this.session = changes.session.newValue;
+      this.renderSession();
+    }
 
-async function init() {
-  settings = await loadSettings();
-  session = await loadSession();
-  fillSettings();
-  renderSession();
-  await renderLog();
-  window.lucide.createIcons();
-
-  const params = new URLSearchParams(location.search);
-
-  if (params.has("room")) {
-    el("join-code").value = params.get("room");
-  }
+    if (changes.log) {
+      await this.renderLog();
+    }
+  };
 }
 
-init().catch(error => showError(error.message));
+const appPage = new AppPage();
+window.__vimirrorViewer = appPage.viewer;
+appPage.init().catch(error => appPage.errorAlert.show(error.message));

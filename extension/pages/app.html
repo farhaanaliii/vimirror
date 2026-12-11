@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bs-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,164 +8,178 @@
 <link rel="stylesheet" href="../styles/app.css">
 </head>
 <body>
-<main class="container py-4" style="max-width: 1080px">
-  <header class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
-    <div class="vi-brand">
-      <img src="../icons/icon-128.png" alt="">
-      <div>
-        <h1>ViMirror</h1>
-        <div class="vi-muted">Mirror a tab between profiles, with approval first.</div>
-      </div>
+<main class="container py-4">
+  <header class="navbar px-0 pt-0 pb-3 mb-3">
+    <div class="container-fluid px-0 gap-3">
+      <span class="navbar-brand d-flex align-items-center gap-3 m-0 p-0">
+        <img class="brand-icon" src="../icons/icon-128.png" alt="">
+        <span>
+          <span class="d-block fs-4 fw-bold lh-1">ViMirror</span>
+          <small class="text-body-secondary">Mirror a tab between profiles, with approval first.</small>
+        </span>
+      </span>
+      <span id="status-pill" class="badge rounded-pill border bg-white bg-opacity-75 text-body d-inline-flex align-items-center gap-2 px-3 py-2" data-status="idle"><span class="status-dot"></span><span id="status-text">Idle</span></span>
     </div>
-    <span id="status-pill" class="status-pill"><span class="status-dot"></span><span id="status-text">Idle</span></span>
   </header>
 
-  <div id="error" class="alert alert-danger d-none"></div>
-  <div id="notice" class="alert alert-success d-none"></div>
+  <div id="error" class="alert alert-danger d-none" role="alert"></div>
+  <div id="notice" class="alert alert-success d-none" role="alert"></div>
 
-  <ul class="nav nav-pills gap-2 mb-3" role="tablist">
-    <li class="nav-item"><button class="nav-link active" data-bs-toggle="pill" data-bs-target="#tab-mirror" type="button"><i data-lucide="monitor"></i> Mirror</button></li>
-    <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-settings" type="button"><i data-lucide="settings"></i> Settings</button></li>
-    <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-status" type="button"><i data-lucide="activity"></i> Status</button></li>
+  <ul class="nav nav-pills gap-2 mb-3 fw-semibold" role="tablist">
+    <li class="nav-item" role="presentation"><button id="tab-mirror-button" class="nav-link active" data-bs-toggle="pill" data-bs-target="#tab-mirror" type="button" role="tab" aria-controls="tab-mirror" aria-selected="true"><i data-lucide="monitor"></i> Mirror</button></li>
+    <li class="nav-item" role="presentation"><button id="tab-settings-button" class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-settings" type="button" role="tab" aria-controls="tab-settings" aria-selected="false"><i data-lucide="settings"></i> Settings</button></li>
+    <li class="nav-item" role="presentation"><button id="tab-status-button" class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-status" type="button" role="tab" aria-controls="tab-status" aria-selected="false"><i data-lucide="activity"></i> Status</button></li>
   </ul>
 
   <div class="tab-content">
-    <section id="tab-mirror" class="tab-pane fade show active">
+    <section id="tab-mirror" class="tab-pane fade show active" role="tabpanel" aria-labelledby="tab-mirror-button" tabindex="0">
       <div class="row g-3">
         <div class="col-lg-5">
-          <div class="vi-card p-4 h-100">
-            <h2 class="h5 fw-bold"><i data-lucide="monitor-up"></i> Share from this profile</h2>
-            <p class="vi-muted small">Open the tab you want to share, click the ViMirror toolbar button there, then give the room code to the other profile. Nothing streams until you approve the viewer.</p>
-            <div id="host-room" class="text-center my-3 d-none">
-              <div class="vi-muted small fw-bold text-uppercase">Room code</div>
-              <div id="room-code" class="room-code">----</div>
-              <button id="copy-room" class="btn btn-soft btn-sm" type="button"><i data-lucide="copy"></i> Copy code</button>
-            </div>
-            <div id="approval-box" class="alert alert-primary d-none">
-              <div class="fw-bold">Viewer waiting</div>
-              <div id="approval-text" class="small mb-2"></div>
-              <div class="d-flex gap-2">
-                <button id="approve" class="btn btn-vi btn-sm flex-fill" type="button"><i data-lucide="check"></i> Approve</button>
-                <button id="reject" class="btn btn-outline-danger btn-sm flex-fill" type="button"><i data-lucide="x"></i> Reject</button>
+          <div class="card h-100">
+            <div class="card-body p-4">
+              <h2 class="card-title h5 fw-bold"><i data-lucide="monitor-up"></i> Share from this profile</h2>
+              <p class="text-body-secondary small">Open the tab you want to share, click the ViMirror toolbar button there, then give the room code to the other profile. Nothing streams until you approve the viewer.</p>
+              <div id="host-room" class="text-center my-3 d-none">
+                <div class="text-body-secondary small fw-bold text-uppercase">Room code</div>
+                <div id="room-code" class="room-code font-monospace">----</div>
+                <button id="copy-room" class="btn btn-outline-primary btn-sm" type="button"><i data-lucide="copy"></i> Copy code</button>
               </div>
+              <div id="approval-box" class="alert alert-primary d-none" role="alert">
+                <div class="fw-bold">Viewer waiting</div>
+                <div id="approval-text" class="small mb-2"></div>
+                <div class="d-flex gap-2">
+                  <button id="approve" class="btn btn-primary btn-sm fw-semibold flex-fill" type="button"><i data-lucide="check"></i> Approve</button>
+                  <button id="reject" class="btn btn-outline-danger btn-sm flex-fill" type="button"><i data-lucide="x"></i> Reject</button>
+                </div>
+              </div>
+              <div class="form-check form-switch mb-3">
+                <input id="control-toggle" class="form-check-input" type="checkbox" checked>
+                <label class="form-check-label" for="control-toggle">Allow remote control</label>
+              </div>
+              <label class="form-label fw-semibold" for="host-quality">Stream quality</label>
+              <select id="host-quality" class="form-select mb-3">
+                <option value="saver">Data saver</option>
+                <option value="balanced">Balanced</option>
+                <option value="sharp">Sharp</option>
+              </select>
+              <button id="stop-host" class="btn btn-outline-danger w-100 d-none" type="button"><i data-lucide="square"></i> Stop sharing</button>
             </div>
-            <div class="form-check form-switch mb-3">
-              <input id="control-toggle" class="form-check-input" type="checkbox" checked>
-              <label class="form-check-label" for="control-toggle">Allow remote control</label>
-            </div>
-            <label class="form-label fw-semibold" for="host-quality">Stream quality</label>
-            <select id="host-quality" class="form-select mb-3">
-              <option value="saver">Data saver</option>
-              <option value="balanced">Balanced</option>
-              <option value="sharp">Sharp</option>
-            </select>
-            <button id="stop-host" class="btn btn-outline-danger w-100 d-none" type="button"><i data-lucide="square"></i> Stop sharing</button>
           </div>
         </div>
 
         <div class="col-lg-7">
-          <div class="vi-card p-4 h-100">
-            <h2 class="h5 fw-bold"><i data-lucide="eye"></i> Watch another profile</h2>
-            <div class="input-group mb-3">
-              <input id="join-code" class="form-control text-uppercase" placeholder="Room code, like ABCD-EFGH" autocomplete="off" spellcheck="false">
-              <button id="join" class="btn btn-vi" type="button"><i data-lucide="log-in"></i> Join</button>
-              <button id="leave" class="btn btn-outline-secondary d-none" type="button"><i data-lucide="log-out"></i> Leave</button>
+          <div class="card h-100">
+            <div class="card-body p-4">
+              <h2 class="card-title h5 fw-bold"><i data-lucide="eye"></i> Watch another profile</h2>
+              <div class="input-group mb-3">
+                <input id="join-code" class="form-control text-uppercase" placeholder="Room code, like ABCD-EFGH" autocomplete="off" spellcheck="false" aria-label="Room code">
+                <button id="join" class="btn btn-primary fw-semibold" type="button"><i data-lucide="log-in"></i> Join</button>
+                <button id="leave" class="btn btn-outline-secondary d-none" type="button"><i data-lucide="log-out"></i> Leave</button>
+              </div>
+              <div id="viewer-stage" class="viewer-stage position-relative overflow-hidden rounded-4 mb-3" tabindex="0" aria-label="Mirrored tab. Click to control when allowed.">
+                <video id="viewer-video" class="d-block w-100" autoplay playsinline muted></video>
+                <div class="viewer-empty position-absolute top-0 start-0 w-100 h-100 d-flex flex-column align-items-center justify-content-center gap-2 text-center pe-none px-3">
+                  <i data-lucide="monitor-play"></i>
+                  <div id="viewer-empty-text">Enter a room code to watch a mirrored tab.</div>
+                </div>
+              </div>
+              <div class="d-flex flex-wrap gap-2 align-items-center">
+                <select id="viewer-quality" class="form-select w-auto" aria-label="Viewer quality">
+                  <option value="saver">Data saver</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="sharp">Sharp</option>
+                </select>
+                <button id="fullscreen" class="btn btn-outline-primary" type="button"><i data-lucide="maximize"></i> Fullscreen</button>
+                <button id="mute" class="btn btn-outline-primary" type="button"><i data-lucide="volume-x"></i> Unmute</button>
+                <button id="snapshot" class="btn btn-outline-primary" type="button"><i data-lucide="camera"></i> Snapshot</button>
+                <button id="reconnect" class="btn btn-outline-primary d-none" type="button"><i data-lucide="refresh-cw"></i> Reconnect</button>
+                <span id="control-state" class="badge text-bg-secondary d-none">Control unknown</span>
+                <span id="latency" class="text-body-secondary small"></span>
+              </div>
+              <p class="text-body-secondary small mt-3 mb-0">Click, scroll, and type inside the mirror when the host allows control. Keyboard input works while the mirror is focused.</p>
             </div>
-            <div id="viewer-stage" class="viewer-stage mb-3" tabindex="0" aria-label="Mirrored tab. Click to control when allowed.">
-              <video id="viewer-video" autoplay playsinline muted></video>
-              <div class="viewer-empty">
-                <i data-lucide="monitor-play" style="width:42px;height:42px"></i>
-                <div id="viewer-empty-text">Enter a room code to watch a mirrored tab.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="tab-pane fade" role="tabpanel" aria-labelledby="tab-settings-button" tabindex="0">
+      <div class="card">
+        <div class="card-body p-4">
+          <h2 class="card-title h5 fw-bold mb-3"><i data-lucide="settings"></i> Settings</h2>
+          <form id="settings-form">
+            <div class="row g-3">
+              <div class="col-md-7">
+                <label class="form-label fw-semibold" for="server-url">Server URL</label>
+                <input id="server-url" class="form-control" required spellcheck="false">
+                <div class="form-text">Local server on this PC, or your own remote server with wss://.</div>
+              </div>
+              <div class="col-md-5">
+                <label class="form-label fw-semibold" for="display-name">Profile name</label>
+                <input id="display-name" class="form-control" maxlength="40" required>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label fw-semibold" for="quality">Default quality</label>
+                <select id="quality" class="form-select">
+                  <option value="saver">Data saver</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="sharp">Sharp</option>
+                </select>
+              </div>
+              <div class="col-md-8">
+                <label class="form-label fw-semibold" for="ice-servers">ICE servers</label>
+                <input id="ice-servers" class="form-control" placeholder="Optional, comma separated STUN or TURN URLs" spellcheck="false">
+                <div class="form-text">Leave empty for same-PC mirroring.</div>
+              </div>
+              <div class="col-md-6">
+                <div class="d-flex flex-column align-items-start gap-2">
+                  <div class="form-check form-switch"><input id="capture-audio" class="form-check-input" type="checkbox"><label class="form-check-label" for="capture-audio">Share tab audio</label></div>
+                  <div class="form-check form-switch"><input id="control-default" class="form-check-input" type="checkbox"><label class="form-check-label" for="control-default">Allow remote control by default</label></div>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <div class="d-flex flex-column align-items-start gap-2">
+                  <div class="form-check form-switch"><input id="auto-reconnect" class="form-check-input" type="checkbox"><label class="form-check-label" for="auto-reconnect">Reconnect automatically</label></div>
+                  <div class="form-check form-switch"><input id="allow-relay-fallback" class="form-check-input" type="checkbox"><label class="form-check-label" for="allow-relay-fallback">Relay through server if peer to peer fails</label></div>
+                  <div class="form-check form-switch"><input id="auto-approve-reconnect" class="form-check-input" type="checkbox"><label class="form-check-label" for="auto-approve-reconnect">Auto-approve same viewer reconnecting</label></div>
+                </div>
               </div>
             </div>
-            <div class="d-flex flex-wrap gap-2 align-items-center">
-              <select id="viewer-quality" class="form-select" style="width:auto" aria-label="Viewer quality">
-                <option value="saver">Data saver</option>
-                <option value="balanced">Balanced</option>
-                <option value="sharp">Sharp</option>
-              </select>
-              <button id="fullscreen" class="btn btn-soft" type="button"><i data-lucide="maximize"></i> Fullscreen</button>
-              <button id="mute" class="btn btn-soft" type="button"><i data-lucide="volume-x"></i> Unmute</button>
-              <button id="snapshot" class="btn btn-soft" type="button"><i data-lucide="camera"></i> Snapshot</button>
-              <button id="reconnect" class="btn btn-soft d-none" type="button"><i data-lucide="refresh-cw"></i> Reconnect</button>
-              <span id="control-state" class="badge text-bg-secondary d-none">Control unknown</span>
-              <span id="latency" class="vi-muted small"></span>
+            <div class="d-flex flex-wrap gap-2 mt-4">
+              <button class="btn btn-primary fw-semibold" type="submit"><i data-lucide="save"></i> Save settings</button>
+              <button id="test-server" class="btn btn-outline-primary" type="button"><i data-lucide="plug-zap"></i> Test server</button>
+              <button id="reset-settings" class="btn btn-outline-secondary" type="button"><i data-lucide="rotate-ccw"></i> Reset</button>
             </div>
-            <p class="vi-muted small mt-3 mb-0">Click, scroll, and type inside the mirror when the host allows control. Keyboard input works while the mirror is focused.</p>
-          </div>
+          </form>
         </div>
       </div>
     </section>
 
-    <section id="tab-settings" class="tab-pane fade">
-      <div class="vi-card p-4">
-        <h2 class="h5 fw-bold mb-3"><i data-lucide="settings"></i> Settings</h2>
-        <form id="settings-form">
-          <div class="row g-3">
-            <div class="col-md-7">
-              <label class="form-label fw-semibold" for="server-url">Server URL</label>
-              <input id="server-url" class="form-control" required spellcheck="false">
-              <div class="form-text">Local server on this PC, or your own remote server with wss://.</div>
-            </div>
-            <div class="col-md-5">
-              <label class="form-label fw-semibold" for="display-name">Profile name</label>
-              <input id="display-name" class="form-control" maxlength="40" required>
-            </div>
-            <div class="col-md-4">
-              <label class="form-label fw-semibold" for="quality">Default quality</label>
-              <select id="quality" class="form-select">
-                <option value="saver">Data saver</option>
-                <option value="balanced">Balanced</option>
-                <option value="sharp">Sharp</option>
-              </select>
-            </div>
-            <div class="col-md-8">
-              <label class="form-label fw-semibold" for="ice-servers">ICE servers</label>
-              <input id="ice-servers" class="form-control" placeholder="Optional, comma separated STUN or TURN URLs" spellcheck="false">
-              <div class="form-text">Leave empty for same-PC mirroring.</div>
-            </div>
-            <div class="col-md-6">
-              <div class="form-check form-switch"><input id="capture-audio" class="form-check-input" type="checkbox"><label class="form-check-label" for="capture-audio">Share tab audio</label></div>
-              <div class="form-check form-switch"><input id="control-default" class="form-check-input" type="checkbox"><label class="form-check-label" for="control-default">Allow remote control by default</label></div>
-            </div>
-            <div class="col-md-6">
-              <div class="form-check form-switch"><input id="auto-reconnect" class="form-check-input" type="checkbox"><label class="form-check-label" for="auto-reconnect">Reconnect automatically</label></div>
-              <div class="form-check form-switch"><input id="allow-relay-fallback" class="form-check-input" type="checkbox"><label class="form-check-label" for="allow-relay-fallback">Relay through server if peer to peer fails</label></div>
-              <div class="form-check form-switch"><input id="auto-approve-reconnect" class="form-check-input" type="checkbox"><label class="form-check-label" for="auto-approve-reconnect">Auto-approve same viewer reconnecting</label></div>
-            </div>
+    <section id="tab-status" class="tab-pane fade" role="tabpanel" aria-labelledby="tab-status-button" tabindex="0">
+      <div class="card">
+        <div class="card-body p-4">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <h2 class="card-title h5 fw-bold mb-0"><i data-lucide="activity"></i> Status</h2>
+            <button id="copy-diagnostics" class="btn btn-outline-primary btn-sm" type="button"><i data-lucide="clipboard-copy"></i> Copy diagnostics</button>
           </div>
-          <div class="d-flex flex-wrap gap-2 mt-4">
-            <button class="btn btn-vi" type="submit"><i data-lucide="save"></i> Save settings</button>
-            <button id="test-server" class="btn btn-soft" type="button"><i data-lucide="plug-zap"></i> Test server</button>
-            <button id="reset-settings" class="btn btn-outline-secondary" type="button"><i data-lucide="rotate-ccw"></i> Reset</button>
+          <div class="row row-cols-2 row-cols-md-4 g-3 mb-4">
+            <div class="col"><div class="card h-100 border-0 shadow-none bg-body-tertiary"><div class="card-body py-2 px-3"><small class="d-block text-body-secondary text-uppercase fw-semibold">Role</small><strong id="stat-role" class="fs-5">Idle</strong></div></div></div>
+            <div class="col"><div class="card h-100 border-0 shadow-none bg-body-tertiary"><div class="card-body py-2 px-3"><small class="d-block text-body-secondary text-uppercase fw-semibold">State</small><strong id="stat-state" class="fs-5">Idle</strong></div></div></div>
+            <div class="col"><div class="card h-100 border-0 shadow-none bg-body-tertiary"><div class="card-body py-2 px-3"><small class="d-block text-body-secondary text-uppercase fw-semibold">Peer</small><strong id="stat-peer" class="fs-5">None</strong></div></div></div>
+            <div class="col"><div class="card h-100 border-0 shadow-none bg-body-tertiary"><div class="card-body py-2 px-3"><small class="d-block text-body-secondary text-uppercase fw-semibold">Bitrate</small><strong id="stat-bitrate" class="fs-5">-</strong></div></div></div>
+            <div class="col"><div class="card h-100 border-0 shadow-none bg-body-tertiary"><div class="card-body py-2 px-3"><small class="d-block text-body-secondary text-uppercase fw-semibold">Frame rate</small><strong id="stat-fps" class="fs-5">-</strong></div></div></div>
+            <div class="col"><div class="card h-100 border-0 shadow-none bg-body-tertiary"><div class="card-body py-2 px-3"><small class="d-block text-body-secondary text-uppercase fw-semibold">Resolution</small><strong id="stat-resolution" class="fs-5">-</strong></div></div></div>
+            <div class="col"><div class="card h-100 border-0 shadow-none bg-body-tertiary"><div class="card-body py-2 px-3"><small class="d-block text-body-secondary text-uppercase fw-semibold">Round trip</small><strong id="stat-rtt" class="fs-5">-</strong></div></div></div>
+            <div class="col"><div class="card h-100 border-0 shadow-none bg-body-tertiary"><div class="card-body py-2 px-3"><small class="d-block text-body-secondary text-uppercase fw-semibold">Transferred</small><strong id="stat-bytes" class="fs-5">-</strong></div></div></div>
           </div>
-        </form>
-      </div>
-    </section>
-
-    <section id="tab-status" class="tab-pane fade">
-      <div class="vi-card p-4">
-        <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
-          <h2 class="h5 fw-bold mb-0"><i data-lucide="activity"></i> Status</h2>
-          <button id="copy-diagnostics" class="btn btn-soft btn-sm" type="button"><i data-lucide="clipboard-copy"></i> Copy diagnostics</button>
+          <h3 class="h6 fw-bold">Event log</h3>
+          <ul id="log-list" class="list-group list-group-flush font-monospace small"></ul>
         </div>
-        <div class="stat-grid mb-4">
-          <div class="stat-box"><small>Role</small><strong id="stat-role">Idle</strong></div>
-          <div class="stat-box"><small>State</small><strong id="stat-state">Idle</strong></div>
-          <div class="stat-box"><small>Peer</small><strong id="stat-peer">None</strong></div>
-          <div class="stat-box"><small>Bitrate</small><strong id="stat-bitrate">-</strong></div>
-          <div class="stat-box"><small>Frame rate</small><strong id="stat-fps">-</strong></div>
-          <div class="stat-box"><small>Resolution</small><strong id="stat-resolution">-</strong></div>
-          <div class="stat-box"><small>Round trip</small><strong id="stat-rtt">-</strong></div>
-          <div class="stat-box"><small>Transferred</small><strong id="stat-bytes">-</strong></div>
-        </div>
-        <h3 class="h6 fw-bold">Event log</h3>
-        <ul id="log-list" class="log-list list-unstyled mb-0"></ul>
       </div>
     </section>
   </div>
 
-  <footer class="vi-muted small text-center mt-4">ViMirror by ftoolz.org - video and control stay peer to peer, the server only introduces profiles.</footer>
+  <footer class="text-body-secondary small text-center mt-4">ViMirror by ftoolz.org - video and control stay peer to peer, the server only introduces profiles.</footer>
 </main>
 
 <script src="../vendor/bootstrap.bundle.min.js"></script>
