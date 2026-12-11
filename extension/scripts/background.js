@@ -10,7 +10,7 @@ async function setSession(next) {
   session = { ...session, ...next, updatedAt: Date.now() };
   await chrome.storage.session.set({ session });
   await chrome.action.setBadgeText({ text: session.status === "live" ? "LIVE" : session.status === "waiting" || session.status === "awaiting-approval" ? "WAIT" : "" });
-  await chrome.action.setBadgeBackgroundColor({ color: session.status === "live" ? "#7c5cbf" : "#5b8def" });
+  await chrome.action.setBadgeBackgroundColor({ color: session.status === "live" ? "#198754" : "#0d6efd" });
 
   return session;
 }

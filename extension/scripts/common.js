@@ -51,7 +51,9 @@ export class StatusBadge {
   }
 
   render(status) {
+    const badge = { live: "text-bg-success", error: "text-bg-danger", waiting: "text-bg-warning", "awaiting-approval": "text-bg-warning", connecting: "text-bg-warning", reconnecting: "text-bg-warning", joining: "text-bg-warning", "waiting-approval": "text-bg-warning" };
     this.pill.dataset.status = status;
+    this.pill.className = `badge ${badge[status] ? badge[status] : "text-bg-secondary"}${this.pill.classList.contains("ms-auto") ? " ms-auto" : ""}`;
     this.text.textContent = StatusBadge.labels[status] ? StatusBadge.labels[status] : status;
   }
 }

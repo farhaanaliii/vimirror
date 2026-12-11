@@ -603,7 +603,7 @@ class AppPage {
     const log = stored.log ? stored.log : [];
     const items = log.slice().reverse().map(entry => {
       const item = document.createElement("li");
-      item.className = "list-group-item bg-transparent px-0 py-1";
+      item.className = "list-group-item";
       item.textContent = `${new Date(entry.at).toLocaleTimeString()} - ${entry.message}`;
       return item;
     });
