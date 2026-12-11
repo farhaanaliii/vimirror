@@ -1,4 +1,4 @@
-import { contentRect, formatBitrate, modifierMask, normalizedPoint, signalingUrl } from "./protocol.js";
+import { checkViMirrorServer, contentRect, formatBitrate, modifierMask, normalizedPoint, signalingUrl } from "./protocol.js";
 import { clipboardText, normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl, wheelDelta } from "./core.js";
 
 const STATUS_LABELS = { idle: "Idle", joining: "Joining", "waiting-approval": "Waiting for host approval", connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", error: "Error" };
@@ -449,8 +449,10 @@ class ViewerApp {
     const current = this.settings.read();
 
     if (!validateServerUrl(current.serverUrl)) {
-      throw new Error("server URL must start with ws:// or wss:// and include a host");
+      throw new Error(`Server URL is invalid: ${current.serverUrl}. Copy the exact ws:// address shown in the ViMirror app.`);
     }
+
+    await checkViMirrorServer(current.serverUrl);
 
     this.joinName = sanitizeDisplayName(current.displayName) || "Web viewer";
     this.room = normalized;

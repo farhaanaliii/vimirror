@@ -144,3 +144,39 @@ export function mouseButtonsMask(buttons) {
   const mask = Number.isFinite(buttons) ? Math.trunc(buttons) : 0;
   return mask & 7;
 }
+
+export async function checkViMirrorServer(serverUrl, fetchImpl = fetch) {
+  let healthUrl;
+
+  try {
+    healthUrl = serverHealthUrl(serverUrl);
+  } catch {
+    throw new Error(`Server URL is invalid: ${serverUrl}. Copy the exact ws:// address shown in the ViMirror app.`);
+  }
+
+  let response;
+
+  try {
+    response = await fetchImpl(healthUrl, { cache: "no-store" });
+  } catch {
+    throw new Error(`Cannot reach ViMirror at ${serverUrl}. Open the ViMirror app, check its bind address and port, then use the exact URL it shows.`);
+  }
+
+  if (!response.ok) {
+    throw new Error(`Something answered at ${serverUrl} with HTTP ${response.status}, but it is not ViMirror. Check the bind address and port in the ViMirror app.`);
+  }
+
+  let body;
+
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error(`Something answered at ${serverUrl}, but it is not ViMirror. Check the bind address and port in the ViMirror app.`);
+  }
+
+  if (body.status !== "ok" || body.service !== "vimirror") {
+    throw new Error(`Something answered at ${serverUrl}, but it is not ViMirror. Check the bind address and port in the ViMirror app.`);
+  }
+
+  return body;
+}

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui::{div, prelude::*, px, svg, Animation, AnimationExt, Context, FontWeight, SharedString, Window, WindowControlArea};
 
-use crate::app::{format_elapsed, ViMirrorApp};
+use crate::app::{format_elapsed, EditTarget, ViMirrorApp};
 use crate::theme;
 
 impl ViMirrorApp {
@@ -322,6 +322,26 @@ impl ViMirrorApp {
 
     fn settings_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let local = self.bind.is_loopback();
+        let network = self.bind.is_unspecified();
+        let bind_label = if self.edit_target == Some(EditTarget::Bind) {
+            format!("{}|", self.edit_text)
+        } else {
+            self.bind.to_string()
+        };
+        let port_label = if self.edit_target == Some(EditTarget::Port) {
+            format!("{}|", self.edit_text)
+        } else {
+            self.port.to_string()
+        };
+        let settings_note = if self.settings_mismatch() {
+            format!(
+                "Saved {}, still running on {}. Press Restart, then use the saved URL in the extension.",
+                self.configured_server_url(),
+                self.server_url()
+            )
+        } else {
+            "Bind and port are saved. Use the exact server URL above in the extension.".to_string()
+        };
 
         self.panel()
             .child(self.panel_title("icons/sliders.svg", "Settings"))
@@ -336,7 +356,25 @@ impl ViMirrorApp {
                     .border_color(theme::border())
                     .shadow_sm()
                     .child(self.bind_button(cx, "This PC", "icons/house.svg", "BIND_LOCAL", local))
-                    .child(self.bind_button(cx, "Network", "icons/globe.svg", "BIND_LAN", !local)),
+                    .child(self.bind_button(cx, "Network", "icons/globe.svg", "BIND_LAN", network)),
+            )
+            .child(
+                div()
+                    .id("edit-bind")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .py_2()
+                    .rounded_2xl()
+                    .bg(theme::glass_soft())
+                    .border_1()
+                    .border_color(theme::border())
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::glass_hover()).border_color(theme::accent()))
+                    .on_click(cx.listener(|this, _event, window, cx| this.press("EDIT_BIND", window, cx)))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(theme::muted()).child("CUSTOM BIND"))
+                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(theme::ink()).child(bind_label)),
             )
             .child(
                 div()
@@ -352,13 +390,21 @@ impl ViMirrorApp {
                             .child(self.icon_button(cx, "port-down", "icons/minus.svg", "PORT_DOWN"))
                             .child(
                                 div()
-                                    .w(px(56.0))
+                                    .id("edit-port")
+                                    .w(px(76.0))
                                     .flex()
                                     .justify_center()
+                                    .rounded_full()
+                                    .bg(theme::glass_soft())
+                                    .border_1()
+                                    .border_color(theme::border())
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(theme::glass_hover()).border_color(theme::accent()))
+                                    .on_click(cx.listener(|this, _event, window, cx| this.press("EDIT_PORT", window, cx)))
                                     .text_lg()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::ink())
-                                    .child(self.port.to_string()),
+                                    .child(port_label),
                             )
                             .child(self.icon_button(cx, "port-up", "icons/plus.svg", "PORT_UP")),
                     ),
@@ -379,7 +425,7 @@ impl ViMirrorApp {
                     .child(self.control_button(cx, "Open viewer", "icons/globe.svg", "OPEN_VIEWER", ControlKind::Glass))
                     .child(self.control_button(cx, "Extract extension", "icons/list.svg", "EXTRACT", ControlKind::Glass)),
             )
-            .child(div().text_sm().text_color(theme::muted()).child("Settings apply on the next start. Restart to use them now."))
+            .child(div().text_sm().text_color(if self.settings_mismatch() { theme::danger() } else { theme::muted() }).child(settings_note))
     }
 
     fn room_row(&self, code: String, host: Option<String>, viewer: Option<String>) -> impl IntoElement {

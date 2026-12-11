@@ -13,7 +13,7 @@ Mirror one browser tab to another browser profile or a web viewer page, with app
 
 </div>
 
-ViMirror shares a single browser tab from a host profile to a viewer profile. Video and control travel peer to peer over WebRTC when the network allows it. The one ViMirror GUI app has its signaling server built in and introduces the two profiles to each other. If peer to peer is blocked, ViMirror can relay encoded video through that internal server instead, and the setting can turn that fallback off.
+ViMirror shares a single browser tab from a host profile to a viewer profile. Video and control travel peer to peer over WebRTC when the network allows it. The one ViMirror GUI app loads its own core DLL, which contains the signaling server, and introduces the two profiles to each other. If peer to peer is blocked, ViMirror can relay encoded video through that internal server instead, and the setting can turn that fallback off.
 
 The host approves every viewer before any video is sent, can disable control at any time, and can stop sharing instantly. It works between two profiles on one PC, or across machines when ViMirror is set to listen on the local network.
 
@@ -35,7 +35,8 @@ The host approves every viewer before any video is sent, can disable control at 
 | --- | --- | --- |
 | Extension | `extension/` | Manifest V3 extension for host and viewer profiles. Captures the host tab, shows the mirror, and injects approved input. |
 | Shared core | `extension/scripts/core.js` | Vanilla JS module shared by the extension and web viewer. Room codes, quality presets, coordinate mapping, reconnect backoff, server URL validation, display name cleanup. |
-| ViMirror app | `crates/vimirror/` | The one GPUI soft glass program. Its internal signaling server runs in the same process, pairs one host with one viewer per room, shows status, rooms, and logs, opens the web viewer, and extracts the extension zip for browser install. |
+| ViMirror app | `crates/vimirror/` | The one GPUI soft glass program. It loads the core DLL, shows status, rooms, and logs, opens the web viewer, and extracts the extension zip for browser install. |
+| Core library | `crates/vimirror-core/` | ViMirror own shared library, `vimirror_core.dll` on Windows and `libvimirror_core.so` on Linux, with a small C ABI in `include/vimirror_core.h`. It runs the signaling server inside the GUI process and pairs one host with one viewer per room. |
 | Web viewer | `web/` | Bootstrap and Lucide viewer page in vanilla JS with the shared core module. Built into `dist/web` and served by ViMirror at `/viewer`. View and control only, never app administration. |
 
 The full wire format, roles, and safety rules are documented in [docs/PROTOCOL.md](docs/PROTOCOL.md).
@@ -46,20 +47,20 @@ You need the extension in both browser profiles and the ViMirror app open somewh
 
 ### ViMirror app
 
-On Windows, download the ViMirror installer from the [releases page](https://github.com/farhaanaliii/vimirror/releases) and run it. It installs one program, ViMirror, plus the web viewer files and the extension zip in a `data` folder. There is no separate server program to install or run. On Linux, unpack the tarball or install the deb, then open ViMirror:
+On Windows, download the ViMirror installer from the [releases page](https://github.com/farhaanaliii/vimirror/releases) and run it. It installs one program, ViMirror, with its `vimirror_core.dll` beside it, plus the web viewer files and the extension zip in a `data` folder. There is no separate server program to install or run. On Linux, unpack the tarball or install the deb, then open ViMirror:
 
 ```sh
 ./vimirror
 ```
 
-The ViMirror window shows status, start and stop controls, active rooms, logs, and bind and port settings. Its internal server starts with the app. Keep the `web` folder and the `data` folder beside the ViMirror program. Use Extract extension in ViMirror to unpack the browser extension into a folder you choose, then load that folder from your browser extensions page.
+The ViMirror window shows status, start and stop controls, active rooms, logs, and bind and port settings. Its core DLL server starts with the app. Keep `vimirror_core.dll`, the `web` folder, and the `data` folder beside the ViMirror program. Use Extract extension in ViMirror to unpack the browser extension into a folder you choose, then load that folder from your browser extensions page.
 
-By default ViMirror listens on `127.0.0.1:8788`, which is the right choice when both profiles are on the same PC. To reach it from another machine, choose the local network bind option in the ViMirror window and point the extension at that machine address. Only do that on a network you trust.
+By default ViMirror listens on `127.0.0.1:8788`, which is the right choice when both profiles are on the same PC. Bind address and port are customizable in the ViMirror window: This PC, Network, a custom IP bind address, and any port from 1 to 65535. Settings are saved per user and restored on the next launch. Changing them while ViMirror is running shows a clear mismatch notice until you press Restart. Copy the exact server URL shown in ViMirror into the extension settings. To reach it from another machine, choose Network or a custom bind address and point the extension at that machine address. Only do that on a network you trust.
 
 To build ViMirror from source instead:
 
 ```sh
-cargo build --release -p vimirror
+cargo build --release -p vimirror -p vimirror-core
 ```
 
 ### Extension
@@ -76,7 +77,7 @@ ViMirror targets Chromium based browsers with Manifest V3 support.
 
 ### Host
 
-1. Open ViMirror. Its internal server starts with it.
+1. Open ViMirror. Its core DLL server starts with it.
 2. Open the tab you want to share and open ViMirror in that profile.
 3. Start sharing. ViMirror shows a room code such as `ABCD-EFGH`.
 4. When the viewer asks to join, approve or reject the request. No video is sent before you approve.
@@ -97,7 +98,7 @@ Open `http://127.0.0.1:8788/viewer` in any browser, or the address of the machin
 
 The extension settings page owns the values saved in each profile:
 
-- **Server URL**: the address shown in ViMirror, for example `ws://127.0.0.1:8788` on one PC or the local network address of the machine running ViMirror. There is no silent fallback address. If the saved server is unreachable, joining fails and says so.
+- **Server URL**: the exact address shown in ViMirror, for example `ws://127.0.0.1:8788` on one PC or `ws://192.168.1.20:9001` for a custom bind and port. It is saved in the extension profile. There is no silent fallback address. Saving, testing, hosting, and joining check the ViMirror health identity first, so a wrong bind address, wrong port, or a different program answering there gives a clear mismatch error.
 - **Display name**: the name shown to the other profile when a viewer asks to join.
 - **Quality**: the video quality preset requested for the mirror.
 - **Control**: whether the host accepts viewer input. The host can change this during a session.
@@ -131,7 +132,8 @@ On Linux the ViMirror GUI also needs the GPUI system libraries: `libfontconfig-d
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test -p vimirror --no-default-features
+cargo test -p vimirror-core
+cargo test -p vimirror --bin vimirror
 node --test tests/protocol.test.mjs tests/core.test.mjs
 ```
 
@@ -139,14 +141,14 @@ node --test tests/protocol.test.mjs tests/core.test.mjs
 
 CI and release triggers:
 
-- CI runs on Ubuntu and Windows for every push to `main`, every pull request, and when the CI workflow is run manually. It checks format and clippy, runs the internal server tests and Node protocol and core tests, and builds and packages the minified extension and web viewer.
+- CI runs on Ubuntu and Windows for every push to `main`, every pull request, and when the CI workflow is run manually. It checks format and clippy, runs the core library and GUI settings tests and Node protocol and core tests, and builds and packages the minified extension and web viewer.
 - Release builds run when a `v*` tag is pushed, for example `v0.1.0`, or when the Release workflow is run manually with a `v*` tag. A normal push to `main` does not publish a release.
 
 A release publishes:
 
-- `vimirror-setup-<version>.exe`, the Windows installer with the one ViMirror GUI program, the web viewer files, and the extension zip in a `data` folder.
+- `vimirror-setup-<version>.exe`, the Windows installer with the one ViMirror GUI program, its `vimirror_core.dll`, the web viewer files, and the extension zip in a `data` folder.
 - `vimirror-extension-<tag>.zip`, the packaged extension.
-- `vimirror-<tag>-linux-x64.tar.gz` and `vimirror-<tag>-linux-x64.deb`, with the one ViMirror GUI program, the web viewer files, and the extension zip.
+- `vimirror-<tag>-linux-x64.tar.gz` and `vimirror-<tag>-linux-x64.deb`, with the one ViMirror GUI program, its `libvimirror_core.so`, the web viewer files, and the extension zip.
 
 ## License
 

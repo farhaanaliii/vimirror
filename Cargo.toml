@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vimirror"]
+members = ["crates/vimirror", "crates/vimirror-core"]
 
 # gpui pulls xattr 0.2.3, which uses libc::ENOATTR removed from current libc on Linux.
 [patch.crates-io]

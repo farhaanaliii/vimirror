@@ -1,6 +1,6 @@
 ; ViMirror Windows installer.
 ; Build with Inno Setup 6: iscc /DAppVersion=0.1.0 /DStageDir=..\dist\windows-stage installer\vimirror.iss
-; StageDir must contain vimirror.exe, web\, data\vimirror-extension.zip, README.md, LICENSE.
+; StageDir must contain vimirror.exe, vimirror_core.dll, web\, data\vimirror-extension.zip, README.md, LICENSE.
 
 #ifndef AppVersion
   #define AppVersion "0.1.0"
@@ -41,6 +41,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut for ViMirror"; Grou
 
 [Files]
 Source: "{#StageDir}\vimirror.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\vimirror_core.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\data\vimirror-extension.zip"; DestDir: "{app}\data"; Flags: ignoreversion
 Source: "{#StageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion

@@ -1,0 +1,10 @@
+[package]
+name = "vimirror-core"
+version = "0.1.0"
+edition = "2021"
+description = "ViMirror core library with the internal signaling server"
+
+[lib]
+name = "vimirror_core"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]

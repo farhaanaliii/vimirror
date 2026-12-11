@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contentRect, formatBitrate, mouseButtonName, mouseButtonsMask, normalizedPoint, serverHealthUrl, signalingUrl, virtualKeyCode } from "../extension/scripts/protocol.js";
+import { checkViMirrorServer, contentRect, formatBitrate, mouseButtonName, mouseButtonsMask, normalizedPoint, serverHealthUrl, signalingUrl, virtualKeyCode } from "../extension/scripts/protocol.js";
 
 test("contentRect letterboxes wide video", () => {
   const rect = contentRect(1000, 1000, 1920, 1080);
@@ -48,4 +48,15 @@ test("mouseButtonsMask keeps only left right middle bits", () => {
   assert.equal(mouseButtonsMask(3), 3);
   assert.equal(mouseButtonsMask(31), 7);
   assert.equal(mouseButtonsMask(Number.NaN), 0);
+});
+
+test("checkViMirrorServer accepts only ViMirror health identity", async () => {
+  const ok = async () => ({ ok: true, status: 200, json: async () => ({ status: "ok", service: "vimirror" }) });
+  assert.equal((await checkViMirrorServer("ws://127.0.0.1:9001", ok)).service, "vimirror");
+
+  const wrong = async () => ({ ok: true, status: 200, json: async () => ({ status: "ok", service: "other" }) });
+  await assert.rejects(() => checkViMirrorServer("ws://127.0.0.1:9001", wrong), /not ViMirror/);
+
+  const down = async () => { throw new Error("refused"); };
+  await assert.rejects(() => checkViMirrorServer("ws://127.0.0.1:9001", down), /Cannot reach ViMirror/);
 });

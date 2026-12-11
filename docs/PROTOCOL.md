@@ -6,7 +6,7 @@ ViMirror mirrors one browser tab from a host profile to a viewer profile. Video 
 
 - Host: the profile sharing its active tab. The host creates a room, approves the viewer, and can stop sharing or disable control at any time.
 - Viewer: the profile watching the mirror, or the web viewer page served by the server at `/viewer`. The viewer joins with the room code and sends input only after host approval. The web viewer never captures and never administers the server.
-- Server: an internal module inside the one ViMirror GUI app process. Both profiles connect to the address shown in ViMirror. It serves the web viewer files from the `web` folder beside the ViMirror program. The web files are never embedded in the binary. Rooms and logs are read directly inside the GUI process, there is no status endpoint and no separate server program.
+- Server: the core shared library loaded by the one ViMirror GUI app, running inside the GUI process. Both profiles connect to the address shown in ViMirror. It serves the web viewer files from the `web` folder beside the ViMirror program. The web files are never embedded in the binary. Rooms and logs are read directly inside the GUI process, there is no status endpoint and no separate server program. Health answers identify the service as `vimirror` so clients can report address or port mismatches clearly.
 
 ## Signaling
 

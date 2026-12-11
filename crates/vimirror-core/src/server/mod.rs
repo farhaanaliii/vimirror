@@ -385,7 +385,7 @@ fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
     let (path, query) = split_target(&request.target);
 
     match path {
-        "/health" => write_http_response(&stream, 200, "{\"status\":\"ok\"}"),
+        "/health" => write_http_response(&stream, 200, "{\"status\":\"ok\",\"service\":\"vimirror\",\"version\":\"0.1.0\"}"),
         "/ws" => handle_websocket(&stream, &state, &request, query),
         "/" | "/viewer" => write_redirect(&stream, query),
         "/viewer/" => serve_web_file(&stream, &state.config.web_dir, "index.html"),

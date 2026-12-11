@@ -9,7 +9,7 @@ deb_root="$root/dist/deb-root"
 rm -rf "$stage" "$deb_root"
 mkdir -p "$stage/data"
 bin_dir="${VIMIRROR_BIN_DIR:-$root/target/release}"
-cp "$bin_dir/vimirror" "$stage/"
+cp "$bin_dir/vimirror" "$bin_dir/libvimirror_core.so" "$stage/"
 cp -r "$root/dist/web" "$stage/web"
 cp "$root/dist/vimirror-extension.zip" "$stage/data/"
 cp "$root/README.md" "$root/LICENSE" "$stage/"
@@ -39,7 +39,7 @@ Architecture: amd64
 Maintainer: Farhan Ali <i.farhanali.dev@gmail.com>
 Depends: libfontconfig1, libvulkan1, libwayland-client0, libx11-xcb1, libxkbcommon0, libxkbcommon-x11-0
 Description: Mirror a browser tab between profiles with approved remote control
- ViMirror is one GUI app with its signaling server built in.
+ ViMirror is one GUI app with its core shared library beside it.
  The host browser extension captures one tab after viewer approval.
 EOF
 chmod 755 "$deb_root" "$deb_root/DEBIAN"

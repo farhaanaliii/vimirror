@@ -37,8 +37,10 @@ jobs:
           cargo fmt --all -- --check
       - name: Clippy ViMirror GUI and internal server
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test internal server
-        run: cargo test -p vimirror --no-default-features
+      - name: Test core library and GUI settings
+        run: |
+          cargo test -p vimirror-core
+          cargo test -p vimirror --bin vimirror
 
   extension:
     name: Extension (${{ matrix.os }})

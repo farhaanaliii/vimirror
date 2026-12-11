@@ -5913,9 +5913,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui",
+ "libloading",
+ "serde",
+ "serde_json",
  "winresource",
  "zip",
 ]
+
+[[package]]
+name = "vimirror-core"
+version = "0.1.0"
 
 [[package]]
 name = "vswhom"

@@ -2,26 +2,20 @@
 name = "vimirror"
 version = "0.1.0"
 edition = "2021"
-description = "ViMirror GUI app with its internal signaling server"
+description = "ViMirror GUI app"
 build = "build.rs"
-
-[features]
-default = ["gui"]
-gui = ["dep:anyhow", "dep:gpui", "dep:zip"]
-
-[lib]
-name = "vimirror"
-path = "src/lib.rs"
 
 [[bin]]
 name = "vimirror"
 path = "src/main.rs"
-required-features = ["gui"]
 
 [dependencies]
-anyhow = { version = "1", optional = true }
-gpui = { version = "0.2.2", optional = true }
-zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
+anyhow = "1"
+gpui = "0.2.2"
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

@@ -43,13 +43,13 @@ jobs:
           node scripts/build.mjs --release
           node scripts/package.mjs
       - name: Build ViMirror GUI
-        run: cargo build --release -p vimirror
+        run: cargo build --release -p vimirror -p vimirror-core
       - name: Stage installer files
         shell: bash
         run: |
           stage="dist/windows-stage"
           mkdir -p "$stage/data"
-          cp target/release/vimirror.exe "$stage/"
+          cp target/release/vimirror.exe target/release/vimirror_core.dll "$stage/"
           cp -r dist/web "$stage/web"
           cp dist/vimirror-extension.zip "$stage/data/"
           cp README.md LICENSE "$stage/"
@@ -103,7 +103,7 @@ jobs:
           node scripts/build.mjs --release
           node scripts/package.mjs
       - name: Build ViMirror GUI
-        run: cargo build --release -p vimirror
+        run: cargo build --release -p vimirror -p vimirror-core
       - name: Package Linux tarball and deb
         run: sh scripts/package-linux.sh "$TAG"
       - uses: actions/upload-artifact@v4

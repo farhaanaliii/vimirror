@@ -1,6 +1,6 @@
 import { AlertBox, DEFAULT_SETTINGS, ExtensionStore, StatusBadge } from "./common.js";
 import { normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl } from "./core.js";
-import { contentRect, formatBitrate, formatBytes, modifierMask, normalizedPoint, serverHealthUrl, signalingUrl } from "./protocol.js";
+import { contentRect, formatBitrate, formatBytes, modifierMask, normalizedPoint, checkViMirrorServer, signalingUrl } from "./protocol.js";
 
 class ViewerSession {
   constructor(refs, callbacks) {
@@ -115,6 +115,12 @@ class ViewerSession {
     }
 
     const settings = this.callbacks.getSettings();
+
+    if (!validateServerUrl(settings.serverUrl)) {
+      throw new Error(`Server URL is invalid: ${settings.serverUrl}. Copy the exact ws:// address shown in the ViMirror app.`);
+    }
+
+    await checkViMirrorServer(settings.serverUrl);
     const name = sanitizeDisplayName(settings.displayName);
     this.room = normalized;
     this.setStatus("joining", "Connecting to the ViMirror server...");
@@ -402,7 +408,13 @@ class SettingsForm {
       const saved = await ExtensionStore.saveSettings(next);
       this.callbacks.onSaved(saved);
       this.fill(saved);
-      this.callbacks.onNotice("Settings saved.");
+
+      try {
+        await checkViMirrorServer(next.serverUrl);
+        this.callbacks.onNotice(`Settings saved. ViMirror is reachable at ${next.serverUrl}.`);
+      } catch (error) {
+        this.callbacks.onError(`Settings saved, but ${error.message}`);
+      }
     } catch (error) {
       this.callbacks.onError(error.message);
     }
@@ -413,16 +425,16 @@ class SettingsForm {
 
     try {
       const next = this.read();
-      await this.requestServerPermission(next.serverUrl);
-      const response = await fetch(serverHealthUrl(next.serverUrl));
 
-      if (!response.ok) {
-        throw new Error(`server answered HTTP ${response.status}`);
+      if (!validateServerUrl(next.serverUrl)) {
+        throw new Error(`Server URL is invalid: ${next.serverUrl}. Copy the exact ws:// address shown in the ViMirror app.`);
       }
 
-      this.callbacks.onNotice("Server is reachable.");
+      await this.requestServerPermission(next.serverUrl);
+      await checkViMirrorServer(next.serverUrl);
+      this.callbacks.onNotice(`ViMirror is reachable at ${next.serverUrl}.`);
     } catch (error) {
-      this.callbacks.onError(`Server test failed: ${error.message}`);
+      this.callbacks.onError(error.message);
     }
   };
 

@@ -1,17 +1,26 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent, PathPromptOptions, Window};
-use vimirror::server::{Config, LogEntry, RoomSnapshot, Server, ServerHandle};
+
+use crate::core::{CoreServer, LogEntry, RoomSnapshot};
+use crate::settings::{load_settings, parse_bind, parse_port, save_settings, AppSettings};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditTarget {
+    Bind,
+    Port,
+}
 
 pub struct ViMirrorApp {
     pub bind: IpAddr,
     pub port: u16,
-    server: Option<ServerHandle>,
-    server_thread: Option<JoinHandle<std::io::Result<()>>>,
+    server: Option<CoreServer>,
+    running: Option<AppSettings>,
+    pub edit_target: Option<EditTarget>,
+    pub edit_text: String,
     pub connections: usize,
     pub rooms: Vec<RoomSnapshot>,
     pub logs: Vec<LogEntry>,
@@ -27,15 +36,21 @@ pub struct ViMirrorApp {
 
 impl ViMirrorApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let (settings, error) = match load_settings() {
+            Ok(settings) => (settings, None),
+            Err(message) => (AppSettings::default(), Some(message)),
+        };
         let mut app = ViMirrorApp {
-            bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port: 8788,
+            bind: settings.bind,
+            port: settings.port,
             server: None,
-            server_thread: None,
+            running: None,
+            edit_target: None,
+            edit_text: String::new(),
             connections: 0,
             rooms: Vec::new(),
             logs: Vec::new(),
-            error: None,
+            error,
             notice: None,
             copied: false,
             show_about: false,
@@ -58,12 +73,26 @@ impl ViMirrorApp {
         self.server.is_some()
     }
 
+    pub fn settings(&self) -> AppSettings {
+        AppSettings { bind: self.bind, port: self.port }
+    }
+
+    pub fn settings_mismatch(&self) -> bool {
+        self.running.is_some_and(|running| running != self.settings())
+    }
+
     pub fn server_url(&self) -> String {
-        format!("ws://{}:{}", self.bind, self.port)
+        let settings = self.running.unwrap_or_else(|| self.settings());
+        format!("ws://{}:{}", display_bind(settings.bind), settings.port)
+    }
+
+    pub fn configured_server_url(&self) -> String {
+        format!("ws://{}:{}", display_bind(self.bind), self.port)
     }
 
     pub fn viewer_url(&self) -> String {
-        format!("http://{}:{}/viewer", self.bind, self.port)
+        let settings = self.running.unwrap_or_else(|| self.settings());
+        format!("http://{}:{}/viewer", display_bind(settings.bind), settings.port)
     }
 
     pub fn uptime_label(&self) -> String {
@@ -85,21 +114,23 @@ impl ViMirrorApp {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.server_thread.as_ref().is_some_and(|thread| thread.is_finished()) {
-            self.server = None;
-            self.started_at = None;
-            self.connections = 0;
-            self.rooms = Vec::new();
-            self.error = Some("ViMirror server stopped. Check the port, then press Start.".to_string());
-
-            if let Some(thread) = self.server_thread.take() {
-                let _ = thread.join();
+        if let Some(server) = &self.server {
+            match server.snapshot() {
+                Ok(snapshot) if snapshot.running => {
+                    self.connections = snapshot.connections;
+                    self.rooms = snapshot.rooms;
+                    self.logs = snapshot.logs;
+                }
+                Ok(_) => {
+                    self.server = None;
+                    self.running = None;
+                    self.started_at = None;
+                    self.connections = 0;
+                    self.rooms = Vec::new();
+                    self.error = Some("ViMirror core stopped. Check the bind address and port, then press Start.".to_string());
+                }
+                Err(message) => self.error = Some(message),
             }
-        } else if let Some(server) = &self.server {
-            let snapshot = server.snapshot();
-            self.connections = snapshot.connections;
-            self.rooms = snapshot.rooms;
-            self.logs = snapshot.logs;
         }
 
         cx.notify();
@@ -110,49 +141,70 @@ impl ViMirrorApp {
             return;
         }
 
-        let mut config = Config::new(self.bind, self.port);
-        config.web_dir = find_web_dir();
-        let server = match Server::bind(config) {
-            Ok(server) => server,
-            Err(error) => {
-                self.error = Some(format!("Could not start ViMirror on {}:{} - {error}", self.bind, self.port));
-                return;
-            }
-        };
-        let handle = match server.handle() {
-            Ok(handle) => handle,
-            Err(error) => {
-                self.error = Some(format!("Could not start ViMirror - {error}"));
-                return;
-            }
-        };
-        let thread = std::thread::Builder::new().name("vimirror-server".to_string()).spawn(move || server.run());
-
-        match thread {
-            Ok(thread) => {
-                self.server = Some(handle);
-                self.server_thread = Some(thread);
+        match CoreServer::start(self.bind, self.port, &find_web_dir()) {
+            Ok(server) => {
+                self.server = Some(server);
+                self.running = Some(self.settings());
                 self.started_at = Some(Instant::now());
                 self.error = None;
-                self.notice = None;
+                self.notice = Some(format!("Extension server URL: {}", self.server_url()));
                 self.copied = false;
             }
-            Err(error) => self.error = Some(format!("Could not start ViMirror - {error}")),
+            Err(message) => self.error = Some(format!("Could not start ViMirror on {}:{} - {message}", self.bind, self.port)),
         }
     }
 
     pub fn stop(&mut self) {
-        if let Some(server) = self.server.take() {
-            server.shutdown();
-        }
-
-        if let Some(thread) = self.server_thread.take() {
-            let _ = thread.join();
-        }
-
+        self.server = None;
+        self.running = None;
         self.connections = 0;
         self.rooms = Vec::new();
         self.started_at = None;
+    }
+
+    fn save_current_settings(&mut self) {
+        match save_settings(self.settings()) {
+            Ok(()) => {
+                self.error = None;
+                self.notice = Some(if self.settings_mismatch() {
+                    format!("Saved {}. ViMirror is still running on {}. Press Restart to apply.", self.configured_server_url(), self.server_url())
+                } else {
+                    format!("Saved {}. Use this exact URL in the extension.", self.configured_server_url())
+                });
+            }
+            Err(message) => self.error = Some(message),
+        }
+    }
+
+    fn begin_edit(&mut self, target: EditTarget) {
+        self.edit_target = Some(target);
+        self.edit_text = match target {
+            EditTarget::Bind => self.bind.to_string(),
+            EditTarget::Port => self.port.to_string(),
+        };
+        self.notice = Some(match target {
+            EditTarget::Bind => "Type an IP bind address, then press Enter. Escape cancels.".to_string(),
+            EditTarget::Port => "Type a port from 1 to 65535, then press Enter. Escape cancels.".to_string(),
+        });
+    }
+
+    fn commit_edit(&mut self) {
+        let Some(target) = self.edit_target else {
+            return;
+        };
+        let result = match target {
+            EditTarget::Bind => parse_bind(self.edit_text.trim()).map(|bind| self.bind = bind),
+            EditTarget::Port => parse_port(self.edit_text.trim()).map(|port| self.port = port),
+        };
+
+        match result {
+            Ok(()) => {
+                self.edit_target = None;
+                self.edit_text = String::new();
+                self.save_current_settings();
+            }
+            Err(message) => self.error = Some(message),
+        }
     }
 
     fn extract_extension(&mut self, cx: &mut Context<Self>) {
@@ -222,10 +274,24 @@ impl ViMirrorApp {
                 self.stop();
                 self.start();
             }
-            "BIND_LOCAL" => self.bind = IpAddr::V4(Ipv4Addr::LOCALHOST),
-            "BIND_LAN" => self.bind = IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            "PORT_DOWN" => self.port = self.port.saturating_sub(1).max(1),
-            "PORT_UP" => self.port = self.port.saturating_add(1),
+            "BIND_LOCAL" => {
+                self.bind = IpAddr::V4(Ipv4Addr::LOCALHOST);
+                self.save_current_settings();
+            }
+            "BIND_LAN" => {
+                self.bind = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+                self.save_current_settings();
+            }
+            "EDIT_BIND" => self.begin_edit(EditTarget::Bind),
+            "EDIT_PORT" => self.begin_edit(EditTarget::Port),
+            "PORT_DOWN" => {
+                self.port = self.port.saturating_sub(1).max(1);
+                self.save_current_settings();
+            }
+            "PORT_UP" => {
+                self.port = self.port.saturating_add(1);
+                self.save_current_settings();
+            }
             "COPY" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.server_url()));
                 self.copied = true;
@@ -250,6 +316,38 @@ impl ViMirrorApp {
     }
 
     pub fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit_target.is_some() {
+            match event.keystroke.key.as_str() {
+                "escape" => {
+                    self.edit_target = None;
+                    self.edit_text = String::new();
+                    self.notice = Some("Edit cancelled.".to_string());
+                }
+                "enter" => self.commit_edit(),
+                "backspace" => {
+                    self.edit_text.pop();
+                }
+                key if key.chars().count() == 1 => {
+                    let character = key.chars().next().unwrap();
+                    let allowed = match self.edit_target {
+                        Some(EditTarget::Bind) => character.is_ascii_hexdigit() || character == '.' || character == ':',
+                        Some(EditTarget::Port) => character.is_ascii_digit(),
+                        None => false,
+                    };
+
+                    if allowed && self.edit_text.len() < 45 {
+                        self.edit_text.push(character);
+                    }
+                }
+                _ => {}
+            }
+
+            self.focus.focus(window);
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+
         let action = match event.keystroke.key.as_str() {
             "escape" if self.show_about => Some("CLOSE_ABOUT"),
             "s" if self.is_running() => Some("STOP"),
@@ -327,5 +425,15 @@ pub fn format_elapsed(total_secs: u64) -> String {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
         format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+fn display_bind(bind: IpAddr) -> String {
+    if bind.is_unspecified() {
+        "127.0.0.1".to_string()
+    } else if bind.is_ipv6() {
+        format!("[{bind}]")
+    } else {
+        bind.to_string()
     }
 }

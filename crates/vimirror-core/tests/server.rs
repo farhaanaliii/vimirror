@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use vimirror::server::{Config, Server, ServerHandle};
+use vimirror_core::server::{Config, Server, ServerHandle};
 
 struct TestServer {
     address: SocketAddr,
@@ -180,7 +180,7 @@ fn health_and_unknown_routes() {
     let server = TestServer::start();
     let health = http_get(server.address, "/health");
     assert!(health.starts_with("HTTP/1.1 200"), "health response: {health}");
-    assert!(health.contains("{\"status\":\"ok\"}"), "health response: {health}");
+    assert!(health.contains("\"service\":\"vimirror\""), "health response: {health}");
 
     let missing = http_get(server.address, "/nope");
     assert!(missing.starts_with("HTTP/1.1 404"), "missing response: {missing}");

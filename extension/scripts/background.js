@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS, loadSession, loadSettings } from "./common.js";
-import { clipboardText } from "./core.js";
-import { mouseButtonName, mouseButtonsMask, virtualKeyCode } from "./protocol.js";
+import { clipboardText, validateServerUrl } from "./core.js";
+import { checkViMirrorServer, mouseButtonName, mouseButtonsMask, virtualKeyCode } from "./protocol.js";
 
 let session = { role: "idle", status: "idle" };
 let debuggerAttached = false;
@@ -95,6 +95,12 @@ async function detachDebugger(tabId) {
 
 async function startHost(tabId, room) {
   const settings = await loadSettings();
+
+  if (!validateServerUrl(settings.serverUrl)) {
+    throw new Error(`Server URL is invalid: ${settings.serverUrl}. Copy the exact ws:// address shown in the ViMirror app.`);
+  }
+
+  await checkViMirrorServer(settings.serverUrl);
   const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
 
   await measureViewport(tabId);
