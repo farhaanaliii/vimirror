@@ -30,7 +30,7 @@ fn main() {
                 traffic_light_position: None,
             }),
             window_min_size: Some(size(px(theme::WINDOW_W), px(theme::WINDOW_H))),
-            window_background: WindowBackgroundAppearance::Transparent,
+            window_background: WindowBackgroundAppearance::Opaque,
             window_decorations: Some(WindowDecorations::Client),
             is_movable: true,
             is_resizable: false,

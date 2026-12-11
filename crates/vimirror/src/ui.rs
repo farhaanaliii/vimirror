@@ -1,20 +1,16 @@
 use std::time::Duration;
 
-use gpui::{div, point, prelude::*, px, svg, Animation, AnimationExt, BoxShadow, Context, FontWeight, MouseButton, SharedString, Window, WindowControlArea};
+use gpui::{div, prelude::*, px, svg, Animation, AnimationExt, Context, FontWeight, MouseButton, SharedString, Window, WindowControlArea};
 
 use crate::app::{format_elapsed, EditTarget, ViMirrorApp};
 use crate::theme;
 
 impl ViMirrorApp {
     fn backdrop(&self) -> impl IntoElement {
-        // GPUI content masks are rectangular, so rounded corners do not clip
-        // children. Every full-shell layer rounds itself, and the color blobs
-        // stay clear of the corner cutouts they would otherwise paint into.
         div()
             .absolute()
             .inset_0()
             .overflow_hidden()
-            .rounded_3xl()
             .bg(theme::background())
             .child(div().absolute().top(px(110.0)).left(px(-170.0)).size(px(340.0)).rounded_full().bg(theme::blob_violet()))
             .child(div().absolute().bottom(px(-220.0)).right(px(60.0)).size(px(380.0)).rounded_full().bg(theme::blob_blue()))
@@ -613,7 +609,6 @@ impl ViMirrorApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_3xl()
             .bg(gpui::hsla(0.72, 0.24, 0.18, 0.42))
             .on_click(cx.listener(|this, _event, window, cx| this.press("CLOSE_ABOUT", window, cx)))
             .child(
@@ -660,13 +655,8 @@ impl Render for ViMirrorApp {
         let focused = self.focus_handle().is_focused(window);
         let border = if focused { theme::accent() } else { theme::border() };
 
-        // The shell sits inside a transparent inset so its shadow fades out
-        // before the window edge. A full-bleed shadow gets clipped by the
-        // square window bounds and fills the rounded corners. Nothing at the
-        // root paints a background, so the corners stay truly transparent.
         div()
             .size_full()
-            .p(px(theme::SHELL_INSET))
             .font_family("Catamaran")
             .track_focus(&self.focus_handle())
             .on_key_down(cx.listener(|this, event, window, cx| this.key_down(event, window, cx)))
@@ -675,15 +665,8 @@ impl Render for ViMirrorApp {
                     .size_full()
                     .relative()
                     .overflow_hidden()
-                    .rounded_3xl()
                     .border_1()
                     .border_color(border)
-                    .shadow(vec![BoxShadow {
-                        color: theme::shell_shadow(),
-                        offset: point(px(0.0), px(2.0)),
-                        blur_radius: px(8.0),
-                        spread_radius: px(0.0),
-                    }])
                     .child(self.backdrop())
                     .child(
                         div()
@@ -693,7 +676,6 @@ impl Render for ViMirrorApp {
                             .flex_col()
                             .gap(px(theme::SECTION_GAP))
                             .p(px(theme::CARD_PAD))
-                            .rounded_3xl()
                             .bg(theme::glass())
                             .child(self.header(cx))
                             .child(
