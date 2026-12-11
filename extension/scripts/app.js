@@ -106,6 +106,20 @@ class ViewerSession {
     this.setStatus("idle", "Enter a room code to watch a mirrored tab.");
   }
 
+  closeRoom() {
+    clearTimeout(this.reconnectTimer);
+    this.closePeer();
+    this.room = "";
+
+    if (this.socket) {
+      const socket = this.socket;
+      this.socket = null;
+      socket.close();
+    }
+
+    this.setStatus("idle", "Host stopped sharing and the room was closed. Ask the host to share again, then enter the new room code.");
+  }
+
   async join(room) {
     this.callbacks.clearError();
     const normalized = normalizeRoomCode(room);
@@ -128,11 +142,10 @@ class ViewerSession {
     this.socket.binaryType = "arraybuffer";
     this.socket.addEventListener("open", () => this.onSocketOpen(name));
     this.socket.addEventListener("message", event => this.onSocketMessage(event, name));
-    this.socket.addEventListener("close", () => this.onSocketClose());
+    this.socket.addEventListener("close", event => this.onSocketClose(event));
   }
 
   onSocketOpen(name) {
-    this.reconnectAttempt = 0;
     this.setStatus("waiting-approval", WAITING_APPROVAL_TEXT);
     this.sendSignal({ kind: "join-request", name });
   }
@@ -145,14 +158,31 @@ class ViewerSession {
 
     const message = JSON.parse(event.data);
 
-    if (message.type === "peer-joined") {
+    if (message.type === "joined") {
+      this.reconnectAttempt = 0;
+    } else if (message.type === "peer-joined") {
       this.sendSignal({ kind: "join-request", name });
-    } else if (message.type === "peer-left") {
-      this.closePeer();
-      this.setStatus("waiting-approval", "Host left. Waiting for the host to share again. When they do, they approve you in the ViMirror host window that opens when sharing starts.");
+    } else if (message.type === "room-closed" || message.type === "peer-left") {
+      this.closeRoom();
     } else if (message.type === "error") {
-      this.setStatus("error", message.message);
-      this.callbacks.onError(message.message);
+      if (message.message === "room not found" && this.reconnectAttempt < 4) {
+        this.reconnectAttempt += 1;
+        const room = this.room;
+        const socket = this.socket;
+        this.socket = null;
+        socket.close();
+        this.setStatus("joining", "Waiting for the host room to open...");
+        this.reconnectTimer = setTimeout(() => this.join(room).catch(error => this.callbacks.onError(error.message)), 750);
+        return;
+      }
+
+      if (message.message === "room not found" || message.message === "room is full") {
+        this.room = "";
+        clearTimeout(this.reconnectTimer);
+      }
+
+      this.setStatus("error", message.message === "room not found" ? "Room not found. The host may have stopped sharing. Enter the new room code from the host window." : message.message);
+      this.callbacks.onError(message.message === "room not found" ? "Room not found. Ask the host to share again and enter the new room code." : message.message);
     } else if (message.type === "signal") {
       await this.onSignal(message.data);
     }
@@ -173,12 +203,15 @@ class ViewerSession {
     } else if (data.kind === "ice" && this.peer) {
       await this.peer.addIceCandidate(data.candidate);
     } else if (data.kind === "bye") {
-      this.closePeer();
-      this.setStatus("waiting-approval", "Host stopped sharing. Ask the host to share again. They approve you in the ViMirror host window that opens when sharing starts.");
+      this.closeRoom();
     }
   }
 
-  onSocketClose() {
+  onSocketClose(event) {
+    if (event && this.socket && event.target !== this.socket) {
+      return;
+    }
+
     if (!this.room || this.status === "idle") {
       return;
     }
@@ -669,6 +702,8 @@ class AppPage {
   }
 
   onJoinClick = async () => {
+    this.viewer.reconnectAttempt = 0;
+
     try {
       await this.viewer.join(this.refs.joinCode.value);
     } catch (error) {
@@ -721,6 +756,12 @@ class AppPage {
 
   onStopHostClick = async () => {
     const response = await ExtensionStore.sendMessage({ type: "stop-host" });
+
+    if (!response.ok || !response.session || typeof response.session.role !== "string") {
+      this.errorAlert.show(response.error ? response.error : "ViMirror background returned no session. Reload the extension and try again.");
+      return;
+    }
+
     this.session = response.session;
     this.renderSession();
   };
@@ -835,7 +876,7 @@ class AppPage {
   };
 
   onStorageChanged = async changes => {
-    if (changes.session) {
+    if (changes.session && changes.session.newValue) {
       this.session = changes.session.newValue;
       this.renderSession();
     }

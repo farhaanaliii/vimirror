@@ -6,22 +6,28 @@ let session = { role: "idle", status: "idle" };
 let debuggerAttached = false;
 let viewport = { width: 1280, height: 720 };
 let hostWindowOpening = null;
+let sessionQueue = Promise.resolve();
 const sessionReady = loadSession().then(loaded => session = loaded);
 
-async function setSession(next) {
-  const previousStatus = session.status;
-  session = { ...session, ...next, updatedAt: Date.now() };
-  await chrome.storage.session.set({ session });
-  const badge = badgeForStatus(session.status);
-  await chrome.action.setBadgeText({ text: badge.text });
-  await chrome.action.setBadgeBackgroundColor({ color: badge.color });
-  await chrome.action.setTitle({ title: badge.title });
+function setSession(next) {
+  const queued = sessionQueue.then(async () => {
+    const previousStatus = session.status;
+    session = { ...session, ...next, updatedAt: Date.now() };
+    await chrome.storage.session.set({ session });
+    const badge = badgeForStatus(session.status);
+    await chrome.action.setBadgeText({ text: badge.text });
+    await chrome.action.setBadgeBackgroundColor({ color: badge.color });
+    await chrome.action.setTitle({ title: badge.title });
 
-  if (previousStatus === "awaiting-approval" && session.status !== "awaiting-approval") {
-    await chrome.notifications.clear(APPROVAL_NOTIFICATION_ID);
-  }
+    if (previousStatus === "awaiting-approval" && session.status !== "awaiting-approval") {
+      await chrome.notifications.clear(APPROVAL_NOTIFICATION_ID);
+    }
 
-  return session;
+    return session;
+  });
+
+  sessionQueue = queued.catch(() => {});
+  return queued;
 }
 
 async function openHostWindow(tabId) {
@@ -83,7 +89,12 @@ async function decideViewer(type) {
     return { ok: false, error: "No viewer is waiting for approval." };
   }
 
-  await chrome.runtime.sendMessage({ type: `offscreen-${type}` });
+  const response = await chrome.runtime.sendMessage({ type: `offscreen-${type}` });
+
+  if (!response.ok) {
+    return response;
+  }
+
   await chrome.notifications.clear(APPROVAL_NOTIFICATION_ID);
   return { ok: true };
 }
@@ -167,6 +178,10 @@ async function detachDebugger(tabId) {
 }
 
 async function startHost(tabId, room) {
+  if (session.role === "host") {
+    await stopHost("replaced by a new share");
+  }
+
   const settings = await loadSettings();
 
   if (!validateServerUrl(settings.serverUrl)) {
@@ -180,7 +195,13 @@ async function startHost(tabId, room) {
   await ensureOffscreen();
   await setSession({ role: "host", status: "waiting", room, tabId, peerName: "", controlEnabled: settings.controlEnabled, quality: settings.quality, startedAt: Date.now() });
   await showOverlay(tabId, settings.controlEnabled);
-  await chrome.runtime.sendMessage({ type: "offscreen-start-host", streamId, room, settings, viewport });
+  const response = await chrome.runtime.sendMessage({ type: "offscreen-start-host", streamId, room, settings, viewport });
+
+  if (!response.ok) {
+    await stopHost("start failed");
+    throw new Error(response.error);
+  }
+
   await logEvent(`Sharing started, room ${room}`);
 
   return session;
@@ -308,7 +329,13 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
 });
 
+const BACKGROUND_MESSAGE_TYPES = new Set(["get-session", "start-host", "open-host-window", "stop-host", "approve-viewer", "reject-viewer", "set-control", "set-quality", "host-event", "host-input", "host-viewport", "open-app"]);
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!BACKGROUND_MESSAGE_TYPES.has(message.type)) {
+    return false;
+  }
+
   const run = async () => {
     await sessionReady;
 
@@ -362,6 +389,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "host-event") {
+      if (session.role !== "host" || message.session.room !== session.room) {
+        return { ok: true, ignored: true };
+      }
+
       const previous = { status: session.status, peerName: session.peerName };
       await setSession(message.session);
       await logEvent(message.log);

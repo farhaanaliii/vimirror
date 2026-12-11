@@ -127,7 +127,7 @@ class PopupPage {
         return;
       }
 
-      this.session = response.session;
+      this.session = this.requireSession(response);
       this.render();
 
       if (!response.hostWindowOpened && !this.hostWindow) {
@@ -161,16 +161,29 @@ class PopupPage {
 
   onStopClick = async () => {
     this.errorAlert.clear();
-    const response = await ExtensionStore.sendMessage({ type: "stop-host" });
 
-    if (!response.ok) {
-      this.errorAlert.show(response.error);
-      return;
+    try {
+      const response = await ExtensionStore.sendMessage({ type: "stop-host" });
+
+      if (!response.ok) {
+        this.errorAlert.show(response.error);
+        return;
+      }
+
+      this.session = this.requireSession(response);
+      this.render();
+    } catch (error) {
+      this.errorAlert.show(error.message ? error.message : String(error));
+    }
+  };
+
+  requireSession(response) {
+    if (!response.session || typeof response.session.role !== "string" || typeof response.session.status !== "string") {
+      throw new Error("ViMirror background returned no session. Reload the extension and try again.");
     }
 
-    this.session = response.session;
-    this.render();
-  };
+    return response.session;
+  }
 
   decide = async type => {
     this.errorAlert.clear();
@@ -223,7 +236,7 @@ class PopupPage {
   };
 
   onSessionChanged = changes => {
-    if (changes.session) {
+    if (changes.session && changes.session.newValue) {
       this.session = changes.session.newValue;
       this.render();
     }

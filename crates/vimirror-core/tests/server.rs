@@ -230,6 +230,40 @@ fn second_host_is_refused_room_full() {
 }
 
 #[test]
+fn host_leaving_deletes_room_and_closes_viewer() {
+    let server = TestServer::start();
+    let mut host = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=host&name=PC", None).unwrap();
+    host.recv_text();
+    let mut viewer = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=viewer&name=Laptop", None).unwrap();
+    viewer.recv_text();
+    viewer.recv_text();
+    host.recv_text();
+    assert_eq!(server.handle.snapshot().rooms.len(), 1);
+
+    host.close();
+    assert_eq!(viewer.recv_text(), "{\"type\":\"room-closed\",\"room\":\"ABCD-EFGH\"}");
+    let (opcode, payload) = viewer.recv_frame();
+    assert_eq!(opcode, 0x8);
+    assert_eq!(payload, 1000u16.to_be_bytes());
+    assert!(server.handle.snapshot().rooms.is_empty(), "old room must be deleted immediately");
+
+    let mut stale_viewer = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=viewer&name=Laptop", None).unwrap();
+    assert_eq!(stale_viewer.recv_text(), "{\"type\":\"error\",\"message\":\"room not found\"}");
+    assert!(server.handle.snapshot().rooms.is_empty(), "stale viewer must not recreate the old room");
+}
+
+#[test]
+fn viewer_without_host_is_refused_and_creates_no_room() {
+    let server = TestServer::start();
+    let mut viewer = WsClient::connect(server.address, "/ws?room=WXYZ-2345&role=viewer&name=Laptop", None).unwrap();
+    assert_eq!(viewer.recv_text(), "{\"type\":\"error\",\"message\":\"room not found\"}");
+    let (opcode, payload) = viewer.recv_frame();
+    assert_eq!(opcode, 0x8);
+    assert_eq!(payload, 1008u16.to_be_bytes());
+    assert!(server.handle.snapshot().rooms.is_empty());
+}
+
+#[test]
 fn foreign_origin_and_invalid_join_are_rejected() {
     let server = TestServer::start();
     let rejected = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=host&name=PC", Some("https://example.com"));
@@ -337,9 +371,12 @@ fn web_viewer_is_served_and_traversal_is_refused() {
     assert!(traversal.starts_with("HTTP/1.1 404"), "traversal response: {traversal}");
 
     let origin = format!("http://{}", server.address);
+    let mut host = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=host&name=PC", None).unwrap();
+    host.recv_text();
     let mut viewer = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=viewer&name=Web", Some(&origin)).unwrap();
     assert!(viewer.recv_text().contains("\"joined\""));
     viewer.close();
+    host.close();
     drop(server);
     let _ = std::fs::remove_dir_all(&web_dir);
 }

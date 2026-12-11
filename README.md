@@ -108,7 +108,7 @@ The extension settings page owns the values saved in each profile:
 - The host must approve a viewer before any offer is sent, so no tab video leaves the host profile without explicit consent for that viewer.
 - Video and control travel peer to peer over WebRTC when possible. Relay fallback sends encoded video and control through ViMirror without storing them.
 - ViMirror binds to `127.0.0.1` by default and shows connection and room events in its app log, never signal payloads.
-- Rooms hold exactly one host and one viewer. A second host or viewer is refused, rooms expire after ten minutes without a peer, and signaling messages are capped at 64 KiB.
+- Rooms hold exactly one host and one viewer. A second host or viewer is refused, a viewer can only join a room whose host is present, the room is deleted immediately when the host stops, and signaling messages are capped at 64 KiB.
 - The extension requests the smallest permission set that can capture a tab, show its pages, store settings, and inject approved input. Input is injected only while sharing is active and control is enabled.
 - Sharing shows a visible indicator, and stopping sharing tears the session down completely.
 

@@ -19,7 +19,7 @@ ws://127.0.0.1:8788/ws?room=ABCD-EFGH&role=viewer&name=Laptop
 
 WebSocket origins are accepted only from the extension, from no origin, or from the same origin as the server itself, which is how the web viewer connects. Other websites cannot open a signaling socket to the server.
 
-Room codes are eight characters from an unambiguous alphabet, shown as `XXXX-XXXX`. A room holds exactly one host and one viewer. A second host or viewer is refused. Rooms expire after ten minutes without a peer, and messages are capped at 64 KiB.
+Room codes are eight characters from an unambiguous alphabet, shown as `XXXX-XXXX`. A room holds exactly one host and one viewer. A second host or viewer is refused. A viewer can only join a room whose host is present. When the host stops or disconnects, the room is deleted immediately and the viewer is closed with a room-closed message, so no stale room stays waiting. Messages are capped at 64 KiB.
 
 Server messages are JSON:
 
@@ -27,6 +27,7 @@ Server messages are JSON:
 {"type":"joined","role":"host","room":"ABCD-EFGH"}
 {"type":"peer-joined","role":"viewer","name":"Laptop"}
 {"type":"peer-left","role":"viewer"}
+{"type":"room-closed","room":"ABCD-EFGH"}
 {"type":"signal","data":{}}
 {"type":"error","message":"room is full"}
 ```

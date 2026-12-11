@@ -735,6 +735,10 @@ fn join_room(state: &ServerState, stream: &Arc<TcpStream>, join: &JoinRequest) -
     let mut rooms = state.rooms.lock().unwrap();
     sweep_expired_rooms(&mut rooms, Instant::now(), state.config.room_ttl);
 
+    if join.role == Role::Viewer && !rooms.get(&join.room).is_some_and(|room| room.host.is_some()) {
+        return JoinOutcome::Refused("room not found");
+    }
+
     if !rooms.contains_key(&join.room) && rooms.len() >= state.config.max_rooms {
         return JoinOutcome::Refused("too many rooms");
     }
@@ -772,12 +776,7 @@ fn join_room(state: &ServerState, stream: &Arc<TcpStream>, join: &JoinRequest) -
 
 fn leave_room(state: &ServerState, room_code: &str, role: Role, id: u64) {
     let mut rooms = state.rooms.lock().unwrap();
-    let room = match rooms.get_mut(room_code) {
-        Some(room) => room,
-        None => return,
-    };
-
-    let owns_slot = match room.slot(role) {
+    let owns_slot = match rooms.get(room_code).and_then(|room| room.slot(role).as_ref()) {
         Some(peer) => peer.id == id,
         None => false,
     };
@@ -786,6 +785,18 @@ fn leave_room(state: &ServerState, room_code: &str, role: Role, id: u64) {
         return;
     }
 
+    if role == Role::Host {
+        let room = rooms.remove(room_code).unwrap();
+
+        if let Some(viewer) = room.viewer {
+            send_outbound(&viewer.handle, Outbound::Text(room_closed_message(room_code)));
+            send_outbound(&viewer.handle, Outbound::Close(1000));
+        }
+
+        return;
+    }
+
+    let room = rooms.get_mut(room_code).unwrap();
     *room.slot_mut(role) = None;
 
     if let Some(peer) = room.slot(role.other()) {
@@ -794,7 +805,7 @@ fn leave_room(state: &ServerState, room_code: &str, role: Role, id: u64) {
     }
 
     if room.is_empty() {
-        room.empty_since = Some(Instant::now());
+        rooms.remove(room_code);
     }
 }
 
@@ -1098,6 +1109,10 @@ fn peer_joined_message(role: Role, name: &str) -> String {
 
 fn peer_left_message(role: Role) -> String {
     format!("{{\"type\":\"peer-left\",\"role\":\"{}\"}}", role.as_str())
+}
+
+fn room_closed_message(room: &str) -> String {
+    format!("{{\"type\":\"room-closed\",\"room\":\"{}\"}}", json_escape(room))
 }
 
 fn error_message(message: &str) -> String {

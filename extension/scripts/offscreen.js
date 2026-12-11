@@ -16,10 +16,11 @@ let statsTimer = null;
 let lastBytes = 0;
 let lastStatsAt = 0;
 let recorder = null;
+let hostGeneration = 0;
 window.__vimirrorHost = { get peer() { return peer; }, get stream() { return stream; }, get channel() { return channel; } };
 
 function report(status, log, extra = {}) {
-  chrome.runtime.sendMessage({ type: "host-event", session: { status, peerName: viewerName, ...extra }, log }).catch(() => {});
+  chrome.runtime.sendMessage({ type: "host-event", session: { status, peerName: viewerName, room: config.room, ...extra }, log }).catch(() => {});
 }
 
 function sendSignal(data) {
@@ -231,19 +232,38 @@ async function handleSignal(data) {
   }
 }
 
-async function connectSignaling() {
-  const name = sanitizeDisplayName(config.settings.displayName);
-  socket = new WebSocket(signalingUrl(config.settings.serverUrl, config.room, "host", name));
+function isCurrentHost(generation, currentSocket) {
+  return generation === hostGeneration && socket === currentSocket && config !== null;
+}
 
-  socket.addEventListener("open", () => {
+async function connectSignaling(generation) {
+  const name = sanitizeDisplayName(config.settings.displayName);
+  const currentSocket = new WebSocket(signalingUrl(config.settings.serverUrl, config.room, "host", name));
+  socket = currentSocket;
+  let settleJoined;
+  const joined = new Promise((resolve, reject) => settleJoined = { resolve, reject });
+  const joinedTimer = setTimeout(() => settleJoined.reject(new Error("Timed out joining the ViMirror room.")), 10000);
+
+  currentSocket.addEventListener("open", () => {
+    if (!isCurrentHost(generation, currentSocket)) {
+      return;
+    }
+
     reconnectAttempt = 0;
     report(approved ? "connecting" : viewerName ? "awaiting-approval" : "waiting", "Connected to ViMirror server");
   });
 
-  socket.addEventListener("message", async event => {
+  currentSocket.addEventListener("message", async event => {
+    if (!isCurrentHost(generation, currentSocket)) {
+      return;
+    }
+
     const message = JSON.parse(event.data);
 
-    if (message.type === "peer-joined") {
+    if (message.type === "joined") {
+      clearTimeout(joinedTimer);
+      settleJoined.resolve();
+    } else if (message.type === "peer-joined") {
       viewerName = message.name;
 
       if (!approved) {
@@ -257,20 +277,27 @@ async function connectSignaling() {
     } else if (message.type === "signal") {
       await handleSignal(message.data);
     } else if (message.type === "error") {
+      clearTimeout(joinedTimer);
+      settleJoined.reject(new Error(`Server error: ${message.message}`));
       report("error", `Server error: ${message.message}`);
     }
   });
 
-  socket.addEventListener("close", async () => {
-    if (!config || !config.settings.autoReconnect) {
+  currentSocket.addEventListener("close", async () => {
+    clearTimeout(joinedTimer);
+    settleJoined.reject(new Error("ViMirror server connection closed before the room was ready."));
+
+    if (!isCurrentHost(generation, currentSocket) || !config.settings.autoReconnect) {
       return;
     }
 
     reconnectAttempt += 1;
     const delay = reconnectDelayMs(reconnectAttempt);
     report("reconnecting", `Server connection lost, retrying in ${Math.round(delay / 1000)}s`);
-    reconnectTimer = setTimeout(connectSignaling, delay);
+    reconnectTimer = setTimeout(() => connectSignaling(generation).catch(() => {}), delay);
   });
+
+  await joined;
 }
 
 function startStats() {
@@ -307,17 +334,32 @@ function startStats() {
     const bitrate = lastBytes && now > lastStatsAt ? (bytes - lastBytes) * 8 * 1000 / (now - lastStatsAt) : 0;
     lastBytes = bytes;
     lastStatsAt = now;
-    chrome.runtime.sendMessage({ type: "host-event", session: { status: "live", stats: { bitrate, fps, width, height, rtt, bytes } }, log: "" }).catch(() => {});
+    chrome.runtime.sendMessage({ type: "host-event", session: { status: "live", room: config.room, peerName: viewerName, stats: { bitrate, fps, width, height, rtt, bytes } }, log: "" }).catch(() => {});
   }, 2000);
 }
 
 async function startHost(message) {
+  if (config) {
+    stopHost("");
+  }
+
+  hostGeneration += 1;
+  const generation = hostGeneration;
   config = message;
+  viewerName = "";
+  approved = false;
+  reconnectAttempt = 0;
   await captureStream();
-  await connectSignaling();
+
+  if (generation !== hostGeneration) {
+    return;
+  }
+
+  await connectSignaling(generation);
 }
 
 function stopHost(reason) {
+  hostGeneration += 1;
   clearTimeout(reconnectTimer);
   clearInterval(statsTimer);
   stopRelayFallback();
@@ -346,16 +388,32 @@ function stopHost(reason) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message.type.startsWith("offscreen-")) {
+    return false;
+  }
+
   const run = async () => {
     if (message.type === "offscreen-start-host") {
       await startHost(message);
     } else if (message.type === "offscreen-stop-host") {
       stopHost("");
     } else if (message.type === "offscreen-approve-viewer") {
+      if (!config) {
+        return { ok: false, error: "Sharing is not active." };
+      }
+
       await approveViewer();
     } else if (message.type === "offscreen-reject-viewer") {
+      if (!config) {
+        return { ok: false, error: "Sharing is not active." };
+      }
+
       rejectViewer();
     } else if (message.type === "offscreen-set-control") {
+      if (!config) {
+        return { ok: false, error: "Sharing is not active." };
+      }
+
       config.settings.controlEnabled = message.enabled;
 
       sendSignal({ kind: "control-state", enabled: message.enabled });
@@ -364,8 +422,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         channel.send(JSON.stringify({ kind: "control-state", enabled: message.enabled }));
       }
     } else if (message.type === "offscreen-set-quality") {
+      if (!config) {
+        return { ok: false, error: "Sharing is not active." };
+      }
+
       config.settings.quality = message.quality;
       await applyQuality(message.quality);
+    } else {
+      return { ok: false, error: "unknown offscreen message" };
     }
 
     return { ok: true };

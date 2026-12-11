@@ -105,6 +105,39 @@ test("web viewer waiting state uses the shared exact approval guidance", () => {
   assert.match(read("web/index.html"), /host window that opened when sharing started/);
 });
 
+test("extension contexts only answer their own runtime messages", () => {
+  const background = read("extension/scripts/background.js");
+  const offscreen = read("extension/scripts/offscreen.js");
+  assert.match(offscreen, /if \(!message\.type\.startsWith\("offscreen-"\)\) \{\n    return false;/);
+  assert.match(background, /BACKGROUND_MESSAGE_TYPES\.has\(message\.type\)/);
+  assert.match(background, /message\.session\.room !== session\.room/);
+  assert.match(offscreen, /isCurrentHost\(generation, currentSocket\)/);
+});
+
+test("popup never renders an undefined session role", () => {
+  const popup = read("extension/scripts/popup.js");
+  assert.match(popup, /requireSession\(response\)/);
+  assert.match(popup, /typeof response\.session\.role !== "string"/);
+  assert.match(popup, /changes\.session\.newValue\) \{/);
+});
+
+test("viewers treat a closed room as terminal, never waiting or reconnecting", () => {
+  for (const path of ["web/scripts/viewer.js", "extension/scripts/app.js"]) {
+    const viewer = read(path);
+    assert.match(viewer, /message\.type === "room-closed"/, path);
+    assert.match(viewer, /closeRoom\(\) \{/, path);
+    assert.match(viewer, /room was closed\. Ask the host to share again, then enter the new room code/, path);
+    assert.doesNotMatch(viewer, /Host left\. Waiting for the host to share again/, path);
+  }
+});
+
+test("GUI shell is square and fills the window frame", () => {
+  const main = read("crates/vimirror/src/main.rs");
+  const ui = read("crates/vimirror/src/ui.rs");
+  assert.match(main, /WindowBackgroundAppearance::Opaque/);
+  assert.doesNotMatch(ui, /SHELL_INSET|shell_shadow/);
+});
+
 test("approval surfaces contain no em dash", () => {
   for (const path of ["extension/scripts/core.js", "extension/scripts/background.js", "extension/scripts/popup.js", "extension/scripts/app.js", "extension/scripts/offscreen.js", "extension/pages/popup.html", "extension/pages/app.html", "web/scripts/viewer.js", "web/index.html"]) {
     assert.ok(!read(path).includes("\u2014"), path);
