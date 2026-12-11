@@ -1,21 +1,24 @@
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, svg, Animation, AnimationExt, Context, FontWeight, MouseButton, SharedString, Window, WindowControlArea};
+use gpui::{div, point, prelude::*, px, svg, Animation, AnimationExt, BoxShadow, Context, FontWeight, MouseButton, SharedString, Window, WindowControlArea};
 
 use crate::app::{format_elapsed, EditTarget, ViMirrorApp};
 use crate::theme;
 
 impl ViMirrorApp {
     fn backdrop(&self) -> impl IntoElement {
+        // GPUI content masks are rectangular, so rounded corners do not clip
+        // children. Every full-shell layer rounds itself, and the color blobs
+        // stay clear of the corner cutouts they would otherwise paint into.
         div()
             .absolute()
-            .size_full()
+            .inset_0()
             .overflow_hidden()
             .rounded_3xl()
             .bg(theme::background())
-            .child(div().absolute().top(px(-130.0)).left(px(-90.0)).size(px(340.0)).rounded_full().bg(theme::blob_violet()))
-            .child(div().absolute().bottom(px(-150.0)).right(px(-80.0)).size(px(380.0)).rounded_full().bg(theme::blob_blue()))
-            .child(div().absolute().top(px(180.0)).right(px(-120.0)).size(px(260.0)).rounded_full().bg(theme::blob_pink()))
+            .child(div().absolute().top(px(110.0)).left(px(-170.0)).size(px(340.0)).rounded_full().bg(theme::blob_violet()))
+            .child(div().absolute().bottom(px(-220.0)).right(px(60.0)).size(px(380.0)).rounded_full().bg(theme::blob_blue()))
+            .child(div().absolute().top(px(160.0)).right(px(-140.0)).size(px(260.0)).rounded_full().bg(theme::blob_pink()))
     }
 
     fn brand(&self) -> impl IntoElement {
@@ -25,7 +28,7 @@ impl ViMirrorApp {
             .gap_3()
             .child(
                 div()
-                    .size(px(44.0))
+                    .size(px(38.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -34,7 +37,7 @@ impl ViMirrorApp {
                     .border_1()
                     .border_color(theme::border())
                     .shadow_sm()
-                    .child(svg().path("icons/cat.svg").size_6().text_color(theme::accent())),
+                    .child(svg().path("icons/cat.svg").size_5().text_color(theme::accent())),
             )
             .child(
                 div()
@@ -58,6 +61,7 @@ impl ViMirrorApp {
             .border_color(theme::border())
             .shadow_sm()
             .cursor_pointer()
+            .window_control_area(if close { WindowControlArea::Close } else { WindowControlArea::Min })
             .hover(move |style| {
                 style
                     .bg(if close { theme::danger_soft() } else { theme::glass_hover() })
@@ -101,37 +105,33 @@ impl ViMirrorApp {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // One drag hitbox over the whole header, top padding included. It stops
+        // before the min and close buttons: GPUI returns the first matching
+        // window control hitbox, so a drag area under the buttons would win
+        // over Min and Close on Windows. Windows drags through the Drag area
+        // (HTCAPTION) and start_window_move is a no-op there, Linux needs the
+        // mouse-down call instead.
         div()
+            .relative()
             .h(px(theme::HEADER_H))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap_3()
             .child(
                 div()
-                    .id("window-drag-brand")
-                    .on_mouse_down(MouseButton::Left, |_event, window, _cx| window.start_window_move())
-                    .flex()
-                    .items_center()
+                    .id("window-drag")
+                    .absolute()
+                    .top(px(-theme::CARD_PAD))
+                    .left(px(-theme::CARD_PAD))
+                    .bottom(px(0.0))
+                    .right(px(80.0))
                     .window_control_area(WindowControlArea::Drag)
-                    .child(self.brand()),
+                    .on_mouse_down(MouseButton::Left, |_event, window, _cx| window.start_window_move()),
             )
-            .child(
-                div()
-                    .id("window-drag-left")
-                    .on_mouse_down(MouseButton::Left, |_event, window, _cx| window.start_window_move())
-                    .flex_1()
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
+            .child(self.brand())
+            .child(div().flex_1())
             .child(self.status_pill())
-            .child(
-                div()
-                    .id("window-drag-right")
-                    .on_mouse_down(MouseButton::Left, |_event, window, _cx| window.start_window_move())
-                    .w(px(24.0))
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
             .child(
                 div()
                     .flex()
@@ -149,7 +149,7 @@ impl ViMirrorApp {
             .gap(px(theme::KEY_GAP))
             .px(px(theme::DISPLAY_PAD_X))
             .py(px(theme::DISPLAY_PAD_Y))
-            .rounded_3xl()
+            .rounded_2xl()
             .bg(theme::glass_strong())
             .border_1()
             .border_color(theme::border())
@@ -171,8 +171,8 @@ impl ViMirrorApp {
             .flex()
             .flex_col()
             .items_center()
-            .gap_1()
-            .py_2()
+            .gap_0()
+            .py_1()
             .rounded_2xl()
             .bg(theme::glass_soft())
             .border_1()
@@ -184,7 +184,7 @@ impl ViMirrorApp {
     fn icon_button(&self, cx: &mut Context<Self>, id: &'static str, icon: &'static str, action: &'static str) -> impl IntoElement {
         div()
             .id(id)
-            .size(px(34.0))
+            .size(px(30.0))
             .flex()
             .items_center()
             .justify_center()
@@ -221,8 +221,8 @@ impl ViMirrorApp {
 
         self.panel()
             .child(self.panel_title("icons/server.svg", "Status"))
-            .child(div().text_size(px(28.0)).font_weight(FontWeight::BOLD).text_color(theme::ink()).child(headline))
-            .child(div().text_sm().text_color(detail_color).child(detail))
+            .child(div().text_size(px(24.0)).font_weight(FontWeight::BOLD).text_color(theme::ink()).child(headline))
+            .child(div().text_sm().line_clamp(2).text_color(detail_color).child(detail))
             .child(
                 div()
                     .flex()
@@ -291,7 +291,7 @@ impl ViMirrorApp {
             .relative()
             .overflow_hidden()
             .flex_1()
-            .h(px(44.0))
+            .h(px(36.0))
             .flex()
             .items_center()
             .justify_center()
@@ -316,19 +316,16 @@ impl ViMirrorApp {
     fn controls_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let running = self.is_running();
 
-        self.panel().child(self.panel_title("icons/wifi.svg", "Controls")).child(
-            div()
-                .flex()
-                .gap(px(theme::KEY_GAP))
-                .when(running, |row| row.child(self.control_button(cx, "Stop", "icons/square.svg", "STOP", ControlKind::Danger)))
-                .when(!running, |row| row.child(self.control_button(cx, "Start", "icons/play.svg", "START", ControlKind::Primary)))
-                .child(self.control_button(cx, "Restart", "icons/rotate-cw.svg", "RESTART", ControlKind::Glass)),
-        )
-    }
-
-    fn actions_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         self.panel()
-            .child(self.panel_title("icons/play.svg", "Launch"))
+            .child(self.panel_title("icons/wifi.svg", "Controls"))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(theme::KEY_GAP))
+                    .when(running, |row| row.child(self.control_button(cx, "Stop", "icons/square.svg", "STOP", ControlKind::Danger)))
+                    .when(!running, |row| row.child(self.control_button(cx, "Start", "icons/play.svg", "START", ControlKind::Primary)))
+                    .child(self.control_button(cx, "Restart", "icons/rotate-cw.svg", "RESTART", ControlKind::Glass)),
+            )
             .child(
                 div()
                     .flex()
@@ -351,7 +348,7 @@ impl ViMirrorApp {
         div()
             .id(SharedString::from(format!("bind-{action}")))
             .flex_1()
-            .h(px(34.0))
+            .h(px(30.0))
             .flex()
             .items_center()
             .justify_center()
@@ -394,7 +391,6 @@ impl ViMirrorApp {
 
         self.panel()
             .child(self.panel_title("icons/sliders.svg", "Settings"))
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(theme::muted()).child("BIND ADDRESS"))
             .child(
                 div()
                     .flex()
@@ -410,11 +406,11 @@ impl ViMirrorApp {
             .child(
                 div()
                     .id("edit-bind")
+                    .h(px(36.0))
                     .flex()
                     .items_center()
                     .justify_between()
                     .px_3()
-                    .py_2()
                     .rounded_2xl()
                     .bg(theme::glass_soft())
                     .border_1()
@@ -441,7 +437,9 @@ impl ViMirrorApp {
                                 div()
                                     .id("edit-port")
                                     .w(px(76.0))
+                                    .h(px(30.0))
                                     .flex()
+                                    .items_center()
                                     .justify_center()
                                     .rounded_full()
                                     .bg(theme::glass_soft())
@@ -458,7 +456,13 @@ impl ViMirrorApp {
                             .child(self.icon_button(cx, "port-up", "icons/plus.svg", "PORT_UP")),
                     ),
             )
-            .child(div().text_sm().text_color(if self.settings_mismatch() { theme::danger() } else { theme::muted() }).child(settings_note))
+            .child(
+                div()
+                    .text_xs()
+                    .line_clamp(2)
+                    .text_color(if self.settings_mismatch() { theme::danger() } else { theme::muted() })
+                    .child(settings_note),
+            )
     }
 
     fn room_row(&self, cx: &mut Context<Self>, code: String, host: Option<String>, viewer: Option<String>) -> impl IntoElement {
@@ -471,7 +475,7 @@ impl ViMirrorApp {
             .items_center()
             .gap_3()
             .px_3()
-            .py_2()
+            .py_1()
             .rounded_2xl()
             .bg(theme::glass_soft())
             .border_1()
@@ -500,7 +504,7 @@ impl ViMirrorApp {
     fn room_action(&self, cx: &mut Context<Self>, code: String, icon: &'static str, open: bool) -> impl IntoElement {
         div()
             .id(gpui::SharedString::from(format!("room-{}-{}", if open { "open" } else { "copy" }, code)))
-            .size(px(34.0))
+            .size(px(30.0))
             .flex()
             .items_center()
             .justify_center()
@@ -524,7 +528,7 @@ impl ViMirrorApp {
     }
 
     fn rooms_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rooms: Vec<_> = self.rooms.iter().take(5).cloned().collect();
+        let rooms: Vec<_> = self.rooms.iter().take(6).cloned().collect();
         let empty = rooms.is_empty();
 
         self.panel()
@@ -556,11 +560,12 @@ impl ViMirrorApp {
     }
 
     fn logs_panel(&self) -> impl IntoElement {
-        let logs: Vec<_> = self.logs.iter().rev().take(7).cloned().collect();
+        let logs: Vec<_> = self.logs.iter().rev().take(5).cloned().collect();
         let empty = logs.is_empty();
 
         self.panel()
-            .h(px(190.0))
+            .h(px(162.0))
+            .flex_shrink_0()
             .child(self.panel_title("icons/list.svg", "Logs"))
             .when(empty, |panel| panel.child(div().text_sm().text_color(theme::muted()).child("Server events will appear here.")))
             .children(logs.into_iter().map(|entry| {
@@ -583,6 +588,7 @@ impl ViMirrorApp {
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .h(px(theme::FOOTER_H))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_between()
@@ -603,11 +609,10 @@ impl ViMirrorApp {
         div()
             .id("about-overlay")
             .absolute()
-            .size_full()
+            .inset_0()
             .flex()
             .items_center()
             .justify_center()
-            .overflow_hidden()
             .rounded_3xl()
             .bg(gpui::hsla(0.72, 0.24, 0.18, 0.42))
             .on_click(cx.listener(|this, _event, window, cx| this.press("CLOSE_ABOUT", window, cx)))
@@ -655,59 +660,78 @@ impl Render for ViMirrorApp {
         let focused = self.focus_handle().is_focused(window);
         let border = if focused { theme::accent() } else { theme::border() };
 
+        // The shell sits inside a transparent inset so its shadow fades out
+        // before the window edge. A full-bleed shadow gets clipped by the
+        // square window bounds and fills the rounded corners. Nothing at the
+        // root paints a background, so the corners stay truly transparent.
         div()
             .size_full()
-            .relative()
-            .overflow_hidden()
-            .rounded_3xl()
+            .p(px(theme::SHELL_INSET))
             .font_family("Catamaran")
             .track_focus(&self.focus_handle())
             .on_key_down(cx.listener(|this, event, window, cx| this.key_down(event, window, cx)))
-            .child(self.backdrop())
             .child(
                 div()
                     .size_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme::SECTION_GAP))
-                    .p(px(theme::CARD_PAD))
+                    .relative()
                     .overflow_hidden()
                     .rounded_3xl()
-                    .bg(theme::glass())
                     .border_1()
                     .border_color(border)
-                    .shadow_lg()
-                    .child(self.header(cx))
+                    .shadow(vec![BoxShadow {
+                        color: theme::shell_shadow(),
+                        offset: point(px(0.0), px(2.0)),
+                        blur_radius: px(8.0),
+                        spread_radius: px(0.0),
+                    }])
+                    .child(self.backdrop())
                     .child(
                         div()
-                            .flex_1()
-                            .min_h(px(0.0))
+                            .size_full()
+                            .relative()
                             .flex()
+                            .flex_col()
                             .gap(px(theme::SECTION_GAP))
-                            .child(
-                                div()
-                                    .w(px(340.0))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(theme::SECTION_GAP))
-                                    .child(self.status_panel(cx))
-                                    .child(self.controls_panel(cx))
-                                    .child(self.actions_panel(cx))
-                                    .child(self.settings_panel(cx)),
-                            )
+                            .p(px(theme::CARD_PAD))
+                            .rounded_3xl()
+                            .bg(theme::glass())
+                            .child(self.header(cx))
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w(px(0.0))
+                                    .min_h(px(0.0))
+                                    .overflow_hidden()
                                     .flex()
-                                    .flex_col()
                                     .gap(px(theme::SECTION_GAP))
-                                    .child(self.rooms_panel(cx))
-                                    .child(self.logs_panel()),
-                            ),
+                                    .child(
+                                        div()
+                                            .w(px(352.0))
+                                            .flex_shrink_0()
+                                            .min_h(px(0.0))
+                                            .overflow_hidden()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(theme::SECTION_GAP))
+                                            .child(self.status_panel(cx))
+                                            .child(self.controls_panel(cx))
+                                            .child(self.settings_panel(cx)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .min_h(px(0.0))
+                                            .overflow_hidden()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(theme::SECTION_GAP))
+                                            .child(self.rooms_panel(cx))
+                                            .child(self.logs_panel()),
+                                    ),
+                            )
+                            .child(self.footer(cx)),
                     )
-                    .child(self.footer(cx)),
+                    .when(self.show_about, |shell| shell.child(self.about_overlay(cx))),
             )
-            .when(self.show_about, |root| root.child(self.about_overlay(cx)))
     }
 }

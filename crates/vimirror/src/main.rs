@@ -9,7 +9,7 @@ mod ui;
 
 use std::borrow::Cow;
 
-use gpui::{px, size, App, AppContext, Application, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions};
+use gpui::{px, size, App, AppContext, Application, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions};
 
 fn main() {
     Application::new().with_assets(icons::Assets).run(|cx: &mut App| {
@@ -31,6 +31,7 @@ fn main() {
             }),
             window_min_size: Some(size(px(theme::WINDOW_W), px(theme::WINDOW_H))),
             window_background: WindowBackgroundAppearance::Transparent,
+            window_decorations: Some(WindowDecorations::Client),
             is_movable: true,
             is_resizable: false,
             is_minimizable: true,

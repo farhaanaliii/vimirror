@@ -2,16 +2,21 @@ use gpui::{hsla, Hsla};
 
 pub const WINDOW_W: f32 = 920.0;
 pub const WINDOW_H: f32 = 760.0;
-pub const CARD_PAD: f32 = 20.0;
-pub const SECTION_GAP: f32 = 16.0;
-pub const KEY_GAP: f32 = 8.0;
-pub const DISPLAY_PAD_X: f32 = 20.0;
-pub const DISPLAY_PAD_Y: f32 = 16.0;
-pub const HEADER_H: f32 = 44.0;
-pub const FOOTER_H: f32 = 34.0;
+pub const SHELL_INSET: f32 = 10.0;
+pub const CARD_PAD: f32 = 16.0;
+pub const SECTION_GAP: f32 = 12.0;
+pub const KEY_GAP: f32 = 6.0;
+pub const DISPLAY_PAD_X: f32 = 16.0;
+pub const DISPLAY_PAD_Y: f32 = 12.0;
+pub const HEADER_H: f32 = 40.0;
+pub const FOOTER_H: f32 = 30.0;
 
 pub fn background() -> Hsla {
     hsla(0.73, 0.52, 0.90, 1.0)
+}
+
+pub fn shell_shadow() -> Hsla {
+    hsla(0.72, 0.35, 0.25, 0.35)
 }
 
 pub fn blob_violet() -> Hsla {

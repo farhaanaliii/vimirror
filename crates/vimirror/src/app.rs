@@ -1,5 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -268,16 +269,8 @@ impl ViMirrorApp {
     }
 
     fn open_url(&mut self, url: &str) {
-        let result = if cfg!(target_os = "windows") {
-            Command::new("cmd").args(["/C", "start", "", url]).spawn()
-        } else if cfg!(target_os = "macos") {
-            Command::new("open").arg(url).spawn()
-        } else {
-            Command::new("xdg-open").arg(url).spawn()
-        };
-
-        if let Err(error) = result {
-            self.error = Some(format!("Could not open the web viewer - {error}"));
+        if let Err(message) = open_external(url) {
+            self.error = Some(message);
         }
     }
 
@@ -444,6 +437,43 @@ pub fn format_elapsed(total_secs: u64) -> String {
     } else {
         format!("{minutes:02}:{seconds:02}")
     }
+}
+
+// ShellExecuteW opens the default browser directly. Going through cmd flashes
+// a console window, even from a GUI-subsystem process.
+#[cfg(windows)]
+fn open_external(url: &str) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(hwnd: *mut std::ffi::c_void, operation: *const u16, file: *const u16, parameters: *const u16, directory: *const u16, show_cmd: i32) -> isize;
+    }
+
+    let operation: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+    let file: Vec<u16> = OsStr::new(url).encode_wide().chain(Some(0)).collect();
+    let result = unsafe { ShellExecuteW(std::ptr::null_mut(), operation.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+
+    if result > 32 {
+        Ok(())
+    } else {
+        Err(format!("Could not open the web viewer - Windows error {result}."))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn open_external(url: &str) -> Result<(), String> {
+    Command::new("open").arg(url).spawn().map(|_| ()).map_err(|error| format!("Could not open the web viewer - {error}"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn open_external(url: &str) -> Result<(), String> {
+    Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not open the web viewer - {error}"))
 }
 
 fn display_bind(bind: IpAddr) -> String {
