@@ -526,7 +526,7 @@ impl ViMirrorApp {
                         div()
                             .text_sm()
                             .text_color(theme::muted())
-                            .child("Starts and watches the ViMirror server and web viewer, and extracts the browser extension for install. Video travels peer to peer when the network allows it."),
+                            .child("Runs the built-in ViMirror server and web viewer, and extracts the browser extension for install. Video travels peer to peer when the network allows it."),
                     )
                     .child(div().text_sm().text_color(theme::ink()).child(concat!("Version ", env!("CARGO_PKG_VERSION"))))
                     .child(div().text_xs().text_color(theme::muted()).child("Copyright 2026 ftoolz.org. All rights reserved.")),

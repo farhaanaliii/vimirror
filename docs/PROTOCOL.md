@@ -6,7 +6,7 @@ ViMirror mirrors one browser tab from a host profile to a viewer profile. Video 
 
 - Host: the profile sharing its active tab. The host creates a room, approves the viewer, and can stop sharing or disable control at any time.
 - Viewer: the profile watching the mirror, or the web viewer page served by the server at `/viewer`. The viewer joins with the room code and sends input only after host approval. The web viewer never captures and never administers the server.
-- Server: a small Rust program with no window. On one PC the ViMirror Manager GPUI app starts it and both profiles connect to it. For remote use it can run on a VPS behind a TLS reverse proxy. It serves the web viewer files from the `web` folder beside the binary, or the folder given with `--web-dir`. The web files are never embedded in the binary. The manager reads rooms and logs from a token protected `/status` endpoint, the token is generated per manager run and passed with `--status-token`.
+- Server: an internal module inside the one ViMirror GUI app process. Both profiles connect to the address shown in ViMirror. It serves the web viewer files from the `web` folder beside the ViMirror program. The web files are never embedded in the binary. Rooms and logs are read directly inside the GUI process, there is no status endpoint and no separate server program.
 
 ## Signaling
 

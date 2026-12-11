@@ -35,12 +35,10 @@ jobs:
       - name: Format check
         run: |
           cargo fmt --all -- --check
-      - name: Clippy server
-        run: cargo clippy --manifest-path crates/vimirror-server/Cargo.toml --all-targets -- -D warnings
-      - name: Clippy manager
-        run: cargo clippy --manifest-path crates/vimirror-manager/Cargo.toml --all-targets -- -D warnings
-      - name: Test server
-        run: cargo test --manifest-path crates/vimirror-server/Cargo.toml
+      - name: Clippy ViMirror GUI and internal server
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test internal server
+        run: cargo test -p vimirror --no-default-features
 
   extension:
     name: Extension (${{ matrix.os }})
