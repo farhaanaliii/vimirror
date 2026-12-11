@@ -355,6 +355,13 @@ impl Request {
     }
 }
 
+fn configure_stream(stream: &TcpStream) -> io::Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    stream.set_write_timeout(Some(WRITE_TIMEOUT))
+}
+
 fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
     let (_guard, connection_count) = ConnectionGuard::new(Arc::clone(&state));
     let stream = Arc::new(stream);
@@ -364,7 +371,7 @@ fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
         return;
     }
 
-    if stream.set_nodelay(true).is_err() || stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT)).is_err() || stream.set_write_timeout(Some(WRITE_TIMEOUT)).is_err() {
+    if configure_stream(&stream).is_err() {
         return;
     }
 
