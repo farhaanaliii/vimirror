@@ -56,7 +56,6 @@ jobs:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
-        with:
       - uses: Swatinem/rust-cache@v2
       - name: Test extension protocol
         run: node --test tests/protocol.test.mjs tests/core.test.mjs
