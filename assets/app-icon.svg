@@ -1,25 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ViMirror app icon">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#c3a6d8"/>
-      <stop offset="0.55" stop-color="#a9b7e6"/>
-      <stop offset="1" stop-color="#8fc3ec"/>
-    </linearGradient>
-    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.38"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="0" stop-color="#a98fd6"/>
+      <stop offset="0.55" stop-color="#8aa8e3"/>
+      <stop offset="1" stop-color="#6eb2e6"/>
     </linearGradient>
   </defs>
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
-  <rect x="146" y="66" width="220" height="292" rx="110" fill="url(#glass)" stroke="#ffffff" stroke-width="26"/>
-  <path d="M188 156 L238 98" stroke="#ffffff" stroke-opacity="0.55" stroke-width="18" stroke-linecap="round"/>
-  <path d="M196 196 L256 306 L316 196" fill="none" stroke="#ffffff" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M256 358 L256 402" stroke="#ffffff" stroke-width="24" stroke-linecap="round"/>
-  <path d="M196 424 L316 424" stroke="#ffffff" stroke-width="24" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="114" fill="url(#bg)"/>
   <g fill="#ffffff">
-    <ellipse cx="380" cy="156" rx="27" ry="22" transform="rotate(-18 380 156)"/>
-    <ellipse cx="348" cy="118" rx="13" ry="17" transform="rotate(-24 348 118)"/>
-    <ellipse cx="378" cy="106" rx="13" ry="18" transform="rotate(-6 378 106)"/>
-    <ellipse cx="406" cy="118" rx="13" ry="17" transform="rotate(16 406 118)"/>
+    <path d="M160 178 L172 80 L196 72 L248 138 Z"/>
+    <path d="M352 178 L340 80 L316 72 L264 138 Z"/>
+    <rect x="239" y="358" width="34" height="52" rx="8"/>
+    <rect x="184" y="406" width="144" height="34" rx="17"/>
+    <rect x="138" y="130" width="236" height="242" rx="76"/>
   </g>
+  <rect x="162" y="154" width="188" height="194" rx="56" fill="#e3ddf7"/>
+  <g fill="#c4aae4">
+    <path d="M190 142 L196 104 L220 134 Z"/>
+    <path d="M322 142 L316 104 L292 134 Z"/>
+  </g>
+  <path d="M196 204 L256 312 L316 204" fill="none" stroke="#5f4f9e" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
