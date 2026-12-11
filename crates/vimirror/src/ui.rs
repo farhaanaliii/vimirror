@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, svg, Animation, AnimationExt, Context, FontWeight, SharedString, Window, WindowControlArea};
+use gpui::{div, prelude::*, px, svg, Animation, AnimationExt, Context, FontWeight, MouseButton, SharedString, Window, WindowControlArea};
 
 use crate::app::{format_elapsed, EditTarget, ViMirrorApp};
 use crate::theme;
@@ -106,10 +106,32 @@ impl ViMirrorApp {
             .flex()
             .items_center()
             .gap_3()
-            .child(div().id("window-drag-brand").flex().items_center().window_control_area(WindowControlArea::Drag).child(self.brand()))
-            .child(div().id("window-drag-left").flex_1().h_full().window_control_area(WindowControlArea::Drag))
+            .child(
+                div()
+                    .id("window-drag-brand")
+                    .on_mouse_down(MouseButton::Left, |_event, window, _cx| window.start_window_move())
+                    .flex()
+                    .items_center()
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(self.brand()),
+            )
+            .child(
+                div()
+                    .id("window-drag-left")
+                    .on_mouse_down(MouseButton::Left, |_event, window, _cx| window.start_window_move())
+                    .flex_1()
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            )
             .child(self.status_pill())
-            .child(div().id("window-drag-right").w(px(24.0)).h_full().window_control_area(WindowControlArea::Drag))
+            .child(
+                div()
+                    .id("window-drag-right")
+                    .on_mouse_down(MouseButton::Left, |_event, window, _cx| window.start_window_move())
+                    .w(px(24.0))
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            )
             .child(
                 div()
                     .flex()
