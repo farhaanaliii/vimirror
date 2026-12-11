@@ -1,7 +1,7 @@
 use gpui::{hsla, Hsla};
 
-pub const WINDOW_W: f32 = 880.0;
-pub const WINDOW_H: f32 = 640.0;
+pub const WINDOW_W: f32 = 920.0;
+pub const WINDOW_H: f32 = 760.0;
 pub const CARD_PAD: f32 = 20.0;
 pub const SECTION_GAP: f32 = 16.0;
 pub const KEY_GAP: f32 = 8.0;

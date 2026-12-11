@@ -248,14 +248,32 @@ impl ViMirrorApp {
         .detach();
     }
 
+    pub fn copy_room_code(&mut self, code: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+        self.copied = true;
+        self.notice = Some(format!("Room code {code} copied."));
+    }
+
+    pub fn open_room_viewer(&mut self, code: &str) {
+        self.open_url(&format!("{}?room={}&autojoin=1", self.viewer_url(), code));
+    }
+
     fn open_viewer(&mut self) {
-        let url = self.viewer_url();
+        if !self.is_running() {
+            self.error = Some("Start ViMirror before opening the web viewer.".to_string());
+            return;
+        }
+
+        self.open_url(&self.viewer_url());
+    }
+
+    fn open_url(&mut self, url: &str) {
         let result = if cfg!(target_os = "windows") {
-            Command::new("cmd").args(["/C", "start", "", &url]).spawn()
+            Command::new("cmd").args(["/C", "start", "", url]).spawn()
         } else if cfg!(target_os = "macos") {
-            Command::new("open").arg(&url).spawn()
+            Command::new("open").arg(url).spawn()
         } else {
-            Command::new("xdg-open").arg(&url).spawn()
+            Command::new("xdg-open").arg(url).spawn()
         };
 
         if let Err(error) = result {

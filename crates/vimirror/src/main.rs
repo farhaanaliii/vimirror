@@ -31,6 +31,7 @@ fn main() {
             }),
             window_min_size: Some(size(px(theme::WINDOW_W), px(theme::WINDOW_H))),
             window_background: WindowBackgroundAppearance::Transparent,
+            is_movable: true,
             is_resizable: false,
             is_minimizable: true,
             ..Default::default()

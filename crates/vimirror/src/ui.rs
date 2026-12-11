@@ -45,7 +45,7 @@ impl ViMirrorApp {
             )
     }
 
-    fn window_button(&self, id: &'static str, icon: &'static str, area: WindowControlArea, close: bool) -> impl IntoElement {
+    fn window_button(&self, cx: &mut Context<Self>, id: &'static str, icon: &'static str, close: bool) -> impl IntoElement {
         div()
             .id(id)
             .size(px(32.0))
@@ -63,7 +63,14 @@ impl ViMirrorApp {
                     .bg(if close { theme::danger_soft() } else { theme::glass_hover() })
                     .border_color(if close { theme::danger() } else { theme::accent() })
             })
-            .window_control_area(area)
+            .active(|style| style.opacity(0.82))
+            .on_click(cx.listener(move |_this, _event, window, _cx| {
+                if close {
+                    window.remove_window();
+                } else {
+                    window.minimize_window();
+                }
+            }))
             .child(svg().path(icon).size_4().text_color(theme::ink()))
     }
 
@@ -93,22 +100,23 @@ impl ViMirrorApp {
             .child(label)
     }
 
-    fn header(&self) -> impl IntoElement {
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .h(px(theme::HEADER_H))
             .flex()
             .items_center()
-            .justify_between()
             .gap_3()
-            .child(div().flex().items_center().window_control_area(WindowControlArea::Drag).child(self.brand()))
+            .child(div().id("window-drag-brand").flex().items_center().window_control_area(WindowControlArea::Drag).child(self.brand()))
+            .child(div().id("window-drag-left").flex_1().h_full().window_control_area(WindowControlArea::Drag))
             .child(self.status_pill())
+            .child(div().id("window-drag-right").w(px(24.0)).h_full().window_control_area(WindowControlArea::Drag))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(self.window_button("window-min", "icons/minus.svg", WindowControlArea::Min, false))
-                    .child(self.window_button("window-close", "icons/x.svg", WindowControlArea::Close, true)),
+                    .child(self.window_button(cx, "window-min", "icons/minus.svg", false))
+                    .child(self.window_button(cx, "window-close", "icons/x.svg", true)),
             )
     }
 
@@ -296,6 +304,25 @@ impl ViMirrorApp {
         )
     }
 
+    fn actions_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        self.panel()
+            .child(self.panel_title("icons/play.svg", "Launch"))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(theme::KEY_GAP))
+                    .child(self.control_button(cx, "Open viewer", "icons/globe.svg", "OPEN_VIEWER", ControlKind::Primary))
+                    .child(self.control_button(cx, "Extract extension", "icons/list.svg", "EXTRACT", ControlKind::Glass)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(theme::KEY_GAP))
+                    .child(self.control_button(cx, "Copy viewer URL", "icons/copy.svg", "COPY_VIEWER", ControlKind::Glass))
+                    .child(self.control_button(cx, "Copy server URL", "icons/server.svg", "COPY", ControlKind::Glass)),
+            )
+    }
+
     fn bind_button(&self, cx: &mut Context<Self>, label: &'static str, icon: &'static str, action: &'static str, selected: bool) -> impl IntoElement {
         let fg = if selected { theme::white(1.0) } else { theme::muted() };
 
@@ -409,26 +436,10 @@ impl ViMirrorApp {
                             .child(self.icon_button(cx, "port-up", "icons/plus.svg", "PORT_UP")),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(svg().path("icons/globe.svg").size_4().text_color(theme::accent()))
-                    .child(div().flex_1().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::ink()).child(self.viewer_url()))
-                    .child(self.icon_button(cx, "copy-viewer", "icons/copy.svg", "COPY_VIEWER")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(theme::KEY_GAP))
-                    .child(self.control_button(cx, "Open viewer", "icons/globe.svg", "OPEN_VIEWER", ControlKind::Glass))
-                    .child(self.control_button(cx, "Extract extension", "icons/list.svg", "EXTRACT", ControlKind::Glass)),
-            )
             .child(div().text_sm().text_color(if self.settings_mismatch() { theme::danger() } else { theme::muted() }).child(settings_note))
     }
 
-    fn room_row(&self, code: String, host: Option<String>, viewer: Option<String>) -> impl IntoElement {
+    fn room_row(&self, cx: &mut Context<Self>, code: String, host: Option<String>, viewer: Option<String>) -> impl IntoElement {
         let host_label = host.unwrap_or_else(|| "waiting".to_string());
         let viewer_label = viewer.unwrap_or_else(|| "waiting".to_string());
         let paired = host_label != "waiting" && viewer_label != "waiting";
@@ -443,8 +454,10 @@ impl ViMirrorApp {
             .bg(theme::glass_soft())
             .border_1()
             .border_color(theme::border())
-            .child(div().text_base().font_weight(FontWeight::BOLD).text_color(theme::ink()).child(code))
+            .child(div().text_base().font_weight(FontWeight::BOLD).text_color(theme::ink()).child(code.clone()))
             .child(div().flex_1().truncate().text_sm().text_color(theme::muted()).child(format!("{host_label}  ->  {viewer_label}")))
+            .child(self.room_action(cx, code.clone(), "icons/copy.svg", false))
+            .child(self.room_action(cx, code.clone(), "icons/globe.svg", true))
             .child(
                 div()
                     .h(px(28.0))
@@ -462,7 +475,33 @@ impl ViMirrorApp {
             )
     }
 
-    fn rooms_panel(&self) -> impl IntoElement {
+    fn room_action(&self, cx: &mut Context<Self>, code: String, icon: &'static str, open: bool) -> impl IntoElement {
+        div()
+            .id(gpui::SharedString::from(format!("room-{}-{}", if open { "open" } else { "copy" }, code)))
+            .size(px(34.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(theme::glass_soft())
+            .border_1()
+            .border_color(theme::border())
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::glass_hover()).border_color(theme::accent()))
+            .active(|style| style.opacity(0.82))
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                if open {
+                    this.open_room_viewer(&code);
+                } else {
+                    this.copy_room_code(&code, cx);
+                }
+
+                cx.notify();
+            }))
+            .child(svg().path(icon).size_4().text_color(theme::ink()))
+    }
+
+    fn rooms_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let rooms: Vec<_> = self.rooms.iter().take(5).cloned().collect();
         let empty = rooms.is_empty();
 
@@ -491,7 +530,7 @@ impl ViMirrorApp {
                         .child(div().text_sm().text_color(theme::muted()).child("Start sharing in a profile and the room appears here.")),
                 )
             })
-            .children(rooms.into_iter().map(|room| self.room_row(room.code, room.host, room.viewer)))
+            .children(rooms.into_iter().map(|room| self.room_row(cx, room.code, room.host, room.viewer)))
     }
 
     fn logs_panel(&self) -> impl IntoElement {
@@ -499,7 +538,7 @@ impl ViMirrorApp {
         let empty = logs.is_empty();
 
         self.panel()
-            .h(px(208.0))
+            .h(px(190.0))
             .child(self.panel_title("icons/list.svg", "Logs"))
             .when(empty, |panel| panel.child(div().text_sm().text_color(theme::muted()).child("Server events will appear here.")))
             .children(logs.into_iter().map(|entry| {
@@ -546,6 +585,8 @@ impl ViMirrorApp {
             .flex()
             .items_center()
             .justify_center()
+            .overflow_hidden()
+            .rounded_3xl()
             .bg(gpui::hsla(0.72, 0.24, 0.18, 0.42))
             .on_click(cx.listener(|this, _event, window, cx| this.press("CLOSE_ABOUT", window, cx)))
             .child(
@@ -595,6 +636,8 @@ impl Render for ViMirrorApp {
         div()
             .size_full()
             .relative()
+            .overflow_hidden()
+            .rounded_3xl()
             .font_family("Catamaran")
             .track_focus(&self.focus_handle())
             .on_key_down(cx.listener(|this, event, window, cx| this.key_down(event, window, cx)))
@@ -606,12 +649,13 @@ impl Render for ViMirrorApp {
                     .flex_col()
                     .gap(px(theme::SECTION_GAP))
                     .p(px(theme::CARD_PAD))
+                    .overflow_hidden()
                     .rounded_3xl()
                     .bg(theme::glass())
                     .border_1()
                     .border_color(border)
                     .shadow_lg()
-                    .child(self.header())
+                    .child(self.header(cx))
                     .child(
                         div()
                             .flex_1()
@@ -620,12 +664,13 @@ impl Render for ViMirrorApp {
                             .gap(px(theme::SECTION_GAP))
                             .child(
                                 div()
-                                    .w(px(320.0))
+                                    .w(px(340.0))
                                     .flex()
                                     .flex_col()
                                     .gap(px(theme::SECTION_GAP))
                                     .child(self.status_panel(cx))
                                     .child(self.controls_panel(cx))
+                                    .child(self.actions_panel(cx))
                                     .child(self.settings_panel(cx)),
                             )
                             .child(
@@ -635,7 +680,7 @@ impl Render for ViMirrorApp {
                                     .flex()
                                     .flex_col()
                                     .gap(px(theme::SECTION_GAP))
-                                    .child(self.rooms_panel())
+                                    .child(self.rooms_panel(cx))
                                     .child(self.logs_panel()),
                             ),
                     )
