@@ -1,41 +1,69 @@
-:root {
-  --vi-ink: #f2eefc;
-  --vi-muted: #b9b0d4;
+[data-bs-theme="dark"] {
+  --bs-body-bg: #100c1c;
+  --bs-body-color: #f2eefc;
+  --bs-body-color-rgb: 242, 238, 252;
+  --bs-secondary-color: #b9b0d4;
+  --bs-secondary-color-rgb: 185, 176, 212;
+  --bs-border-color: rgba(190, 170, 240, 0.22);
+  --bs-primary: #8b6fd8;
+  --bs-primary-rgb: 139, 111, 216;
+  --bs-link-color: #b79ced;
+  --bs-link-hover-color: #cdbcf5;
+  --bs-card-bg: rgba(30, 23, 50, 0.94);
+  --bs-card-border-color: var(--bs-border-color);
   --vi-accent: #8b6fd8;
   --vi-accent-dark: #7557c4;
   --vi-blue: #5b8def;
   --vi-bar: rgba(24, 18, 40, 0.82);
-  --vi-panel: rgba(30, 23, 50, 0.94);
-  --vi-border: rgba(190, 170, 240, 0.22);
 }
 
-html, body {
-  height: 100%;
+.btn-primary {
+  --bs-btn-bg: var(--vi-accent);
+  --bs-btn-border-color: var(--vi-accent);
+  --bs-btn-hover-bg: var(--vi-accent-dark);
+  --bs-btn-hover-border-color: var(--vi-accent-dark);
+  --bs-btn-active-bg: var(--vi-accent-dark);
+  --bs-btn-active-border-color: var(--vi-accent-dark);
+  --bs-btn-disabled-bg: var(--vi-accent);
+  --bs-btn-disabled-border-color: var(--vi-accent);
+  --bs-btn-focus-shadow-rgb: 139, 111, 216;
 }
 
-body {
-  background: #100c1c;
-  color: var(--vi-ink);
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  margin: 0;
-  overflow: hidden;
+.viewer-icon-btn {
+  --bs-btn-color: var(--bs-body-color);
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-color: var(--bs-body-color);
+  --bs-btn-hover-bg: rgba(139, 111, 216, 0.22);
+  --bs-btn-hover-border-color: var(--bs-border-color);
+  --bs-btn-active-color: var(--bs-body-color);
+  --bs-btn-active-bg: rgba(139, 111, 216, 0.32);
+  --bs-btn-active-border-color: var(--bs-border-color);
+  --bs-btn-focus-shadow-rgb: 139, 111, 216;
+  height: 36px;
+  width: 36px;
+}
+
+.form-control:focus, .form-select:focus, .form-check-input:focus {
+  border-color: var(--vi-accent);
+  box-shadow: 0 0 0 0.2rem rgba(139, 111, 216, 0.25);
+}
+
+.form-check-input:checked {
+  background-color: var(--vi-accent);
+  border-color: var(--vi-accent);
 }
 
 .viewer-app {
   height: 100dvh;
-  position: relative;
-  width: 100vw;
 }
 
 .viewer-app:fullscreen {
-  background: #100c1c;
+  background: var(--bs-body-bg);
 }
 
 .viewer-stage {
-  background: #100c1c;
-  inset: 0;
+  background: var(--bs-body-bg);
   outline: none;
-  position: absolute;
   touch-action: none;
 }
 
@@ -43,26 +71,18 @@ body {
   box-shadow: inset 0 0 0 2px var(--vi-accent);
 }
 
-.viewer-stage video {
-  display: block;
-  height: 100%;
-  object-fit: contain;
-  width: 100%;
+.viewer-empty {
+  pointer-events: none;
 }
 
-.viewer-empty {
-  align-items: center;
-  color: var(--vi-muted);
-  display: flex;
-  flex-direction: column;
-  font-size: 0.95rem;
-  gap: 10px;
-  inset: 0;
-  justify-content: center;
-  padding: 64px 20px;
-  pointer-events: none;
-  position: absolute;
-  text-align: center;
+.btn .lucide {
+  height: 16px;
+  width: 16px;
+}
+
+.viewer-icon-btn .lucide {
+  height: 18px;
+  width: 18px;
 }
 
 .viewer-empty .lucide {
@@ -70,64 +90,41 @@ body {
   width: 40px;
 }
 
-.viewer-stage.has-video .viewer-empty {
-  display: none;
-}
-
-.topbar {
-  align-items: center;
+.viewer-bar {
   background: var(--vi-bar);
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--vi-border);
-  display: flex;
-  gap: 10px;
-  height: 48px;
-  left: 0;
-  padding: 0 10px;
-  position: absolute;
-  right: 0;
-  top: 0;
-  z-index: 10;
 }
 
-.vi-brand {
-  align-items: center;
-  display: flex;
-  font-weight: 750;
-  gap: 8px;
-  letter-spacing: -0.01em;
+.viewer-panel {
+  backdrop-filter: blur(12px);
+  left: 12px;
+  max-height: calc(100dvh - 124px);
+  overflow-y: auto;
+  top: 60px;
+  width: min(340px, calc(100vw - 24px));
 }
 
-.vi-brand img {
-  height: 28px;
-  width: 28px;
+.viewer-panel-clipboard {
+  bottom: 64px;
+  left: auto;
+  right: 12px;
+  top: auto;
 }
 
-.topbar-spacer {
-  flex: 1;
+.viewer-toolbar {
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
 }
 
-.topbar-stats {
-  color: var(--vi-muted);
-  font-size: 0.78rem;
-  white-space: nowrap;
-}
-
-.status-pill {
-  align-items: center;
-  background: rgba(139, 111, 216, 0.18);
-  border-radius: 999px;
-  display: inline-flex;
-  font-size: 0.8rem;
-  font-weight: 700;
-  gap: 7px;
-  padding: 4px 11px;
-  white-space: nowrap;
+.viewer-alert {
+  max-width: min(560px, calc(100vw - 24px));
+  top: 58px;
 }
 
 .status-dot {
   background: #9a93ad;
   border-radius: 50%;
+  flex: none;
   height: 8px;
   width: 8px;
 }
@@ -144,203 +141,10 @@ body {
   background: #e05252;
 }
 
-.icon-btn {
-  align-items: center;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  color: var(--vi-ink);
-  display: inline-flex;
-  flex: none;
-  height: 36px;
-  justify-content: center;
-  padding: 0;
-  width: 36px;
-}
-
-.icon-btn:hover, .icon-btn:focus-visible {
-  background: rgba(139, 111, 216, 0.22);
-  border-color: var(--vi-border);
-}
-
-.icon-btn .lucide {
-  height: 18px;
-  width: 18px;
-}
-
-.join-panel, .clipboard-panel {
-  background: var(--vi-panel);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--vi-border);
-  border-radius: 14px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
-  left: 12px;
-  max-height: calc(100dvh - 124px);
-  overflow-y: auto;
-  padding: 16px;
-  position: absolute;
-  top: 60px;
-  width: min(340px, calc(100vw - 24px));
-  z-index: 9;
-}
-
-.clipboard-panel {
-  bottom: 64px;
-  left: auto;
-  right: 12px;
-  top: auto;
-}
-
-.join-panel .form-label {
-  font-size: 0.85rem;
-  font-weight: 650;
-  margin-bottom: 4px;
-}
-
-.join-panel summary {
-  cursor: pointer;
-  font-size: 0.88rem;
-  font-weight: 650;
-}
-
-.join-panel .form-text {
-  color: var(--vi-muted);
-  font-size: 0.78rem;
-}
-
-.panel-hint {
-  color: var(--vi-muted);
-  font-size: 0.8rem;
-  line-height: 1.45;
-  margin: 14px 0 0;
-}
-
-.toolbar {
-  align-items: center;
-  background: var(--vi-bar);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--vi-border);
-  border-radius: 999px;
-  bottom: 12px;
-  display: flex;
-  gap: 2px;
-  left: 50%;
-  max-width: calc(100vw - 16px);
-  overflow-x: auto;
-  padding: 5px 8px;
-  position: absolute;
-  transform: translateX(-50%);
-  z-index: 10;
-}
-
-.quality-select {
-  background-color: rgba(139, 111, 216, 0.16);
-  border-color: var(--vi-border);
-  color: var(--vi-ink);
-  margin-right: 4px;
-  width: auto;
-}
-
-.quality-select option {
-  color: #2b2140;
-}
-
-.viewer-alert {
-  left: 50%;
-  max-width: min(560px, calc(100vw - 24px));
-  padding: 8px 14px;
-  position: absolute;
-  top: 58px;
-  transform: translateX(-50%);
-  z-index: 11;
-}
-
-.btn-vi {
-  background: var(--vi-accent);
-  border-color: var(--vi-accent);
-  color: #fff;
-  font-weight: 650;
-}
-
-.btn-vi:hover, .btn-vi:focus {
-  background: var(--vi-accent-dark);
-  border-color: var(--vi-accent-dark);
-  color: #fff;
-}
-
-.btn-soft {
-  background: rgba(139, 111, 216, 0.2);
-  border-color: var(--vi-border);
-  color: var(--vi-ink);
-  font-weight: 600;
-}
-
-.btn-soft:hover {
-  background: rgba(139, 111, 216, 0.32);
-  color: var(--vi-ink);
-}
-
-.btn .lucide {
-  height: 16px;
-  vertical-align: -3px;
-  width: 16px;
-}
-
-.form-control, .form-select {
-  background-color: rgba(255, 255, 255, 0.06);
-  border-color: var(--vi-border);
-  color: var(--vi-ink);
-}
-
-.form-control::placeholder {
-  color: #8d84ab;
-}
-
-.form-control:focus, .form-select:focus, .form-check-input:focus {
-  background-color: rgba(255, 255, 255, 0.08);
-  border-color: var(--vi-accent);
-  box-shadow: 0 0 0 0.2rem rgba(139, 111, 216, 0.25);
-  color: var(--vi-ink);
-}
-
-.form-check-input:checked {
-  background-color: var(--vi-accent);
-  border-color: var(--vi-accent);
-}
-
-.show-controls {
-  background: var(--vi-bar);
-  border-color: var(--vi-border);
-  position: absolute;
-  right: 10px;
-  top: 10px;
-  z-index: 10;
-}
-
-body.controls-hidden .topbar, body.controls-hidden .toolbar, body.controls-hidden .join-panel, body.controls-hidden .clipboard-panel {
-  display: none;
-}
-
-body.chrome-idle .topbar, body.chrome-idle .toolbar {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.topbar, .toolbar {
+.viewer-chrome {
   transition: opacity 0.25s ease;
 }
 
-@media (max-width: 720px) {
-  .topbar-stats {
-    display: none;
-  }
-
-  .vi-brand span {
-    display: none;
-  }
-
-  .quality-select {
-    font-size: 0.8rem;
-    padding-right: 22px;
-  }
+body.controls-hidden #topbar, body.controls-hidden #toolbar, body.controls-hidden #join-panel, body.controls-hidden #clipboard-panel {
+  display: none;
 }
