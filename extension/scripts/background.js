@@ -85,8 +85,8 @@ async function notifyApprovalNeeded() {
 async function decideViewer(type) {
   await sessionReady;
 
-  if (session.status !== "awaiting-approval") {
-    return { ok: false, error: "No viewer is waiting for approval." };
+  if (session.status !== "awaiting-approval" || session.registered !== true) {
+    return { ok: false, error: "No viewer is waiting for approval on a registered room. Check the host window connection state." };
   }
 
   const response = await chrome.runtime.sendMessage({ type: `offscreen-${type}` });
@@ -177,6 +177,23 @@ async function detachDebugger(tabId) {
   }
 }
 
+async function verifyHostSession() {
+  session = await loadSession();
+
+  if (session.role !== "host") {
+    return session;
+  }
+
+  const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+
+  if (contexts.length === 0) {
+    await setSession({ status: "error", registered: false, error: `Room ${session.room} is not registered because the ViMirror host process stopped. Stop sharing and share again.` });
+    await logEvent(`Stale host session cleared for room ${session.room}: host process was not running`);
+  }
+
+  return session;
+}
+
 async function startHost(tabId, room) {
   if (session.role === "host") {
     await stopHost("replaced by a new share");
@@ -193,7 +210,7 @@ async function startHost(tabId, room) {
 
   await measureViewport(tabId);
   await ensureOffscreen();
-  await setSession({ role: "host", status: "waiting", room, tabId, peerName: "", controlEnabled: settings.controlEnabled, quality: settings.quality, startedAt: Date.now() });
+  await setSession({ role: "host", status: "connecting", room, tabId, peerName: "", registered: false, serverInstance: "", error: "", controlEnabled: settings.controlEnabled, quality: settings.quality, startedAt: Date.now() });
   await showOverlay(tabId, settings.controlEnabled);
   const response = await chrome.runtime.sendMessage({ type: "offscreen-start-host", streamId, room, settings, viewport });
 
@@ -222,7 +239,7 @@ async function stopHost(reason) {
     await hideOverlay(tabId);
   }
 
-  await setSession({ role: "idle", status: "idle", room: "", peerName: "", tabId: null, stats: null });
+  await setSession({ role: "idle", status: "idle", room: "", peerName: "", tabId: null, registered: false, serverInstance: "", error: "", stats: null });
   await logEvent(reason ? `Sharing stopped: ${reason}` : "Sharing stopped");
 
   return session;
@@ -340,8 +357,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     await sessionReady;
 
     if (message.type === "get-session") {
-      session = await loadSession();
-      return { ok: true, session };
+      return { ok: true, session: await verifyHostSession() };
     }
 
     if (message.type === "start-host") {
@@ -394,8 +410,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       const previous = { status: session.status, peerName: session.peerName };
-      await setSession(message.session);
-      await logEvent(message.log);
+      await setSession({ ...message.session, error: message.session.status === "error" ? message.log : "" });
+
+      if (message.log) {
+        await logEvent(message.log);
+      }
 
       if (approvalTransition(previous, session)) {
         await notifyApprovalNeeded();

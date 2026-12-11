@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { APPROVAL_NOTIFICATION_ID, WAITING_APPROVAL_TEXT, approvalNotification, approvalRequestText, approvalTransition, badgeForStatus, hostWindowPath, isHostWindowMode, notificationButtonDecision } from "../extension/scripts/core.js";
+import { APPROVAL_NOTIFICATION_ID, ROOM_CODE_FORMAT_ERROR, ROOM_NOT_FOUND_ERROR, WAITING_APPROVAL_TEXT, approvalNotification, approvalRequestText, approvalTransition, badgeForStatus, hostWindowPath, isHostWindowMode, isTerminalJoinError, joinErrorText, notificationButtonDecision } from "../extension/scripts/core.js";
 
 function read(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -79,9 +79,9 @@ test("background opens the host window on share and wires notification buttons",
 
 test("offscreen does not re-report approval for an already approved viewer", () => {
   const offscreen = read("extension/scripts/offscreen.js");
-  assert.match(offscreen, /async function approveViewer\(\) \{\n  if \(approved\) \{/);
+  assert.match(offscreen, /async function approveViewer\(\) \{[\s\S]*?if \(approved\) \{/);
   assert.match(offscreen, /if \(!approved\) \{\n        report\("awaiting-approval"/);
-  assert.match(offscreen, /report\(approved \? "connecting" : viewerName \? "awaiting-approval" : "waiting"/);
+  assert.match(offscreen, /report\(hostStatus\(\), previousInstance/);
 });
 
 test("popup and app page expose actionable approval and host window controls", () => {
@@ -141,5 +141,45 @@ test("GUI shell is square and fills the window frame", () => {
 test("approval surfaces contain no em dash", () => {
   for (const path of ["extension/scripts/core.js", "extension/scripts/background.js", "extension/scripts/popup.js", "extension/scripts/app.js", "extension/scripts/offscreen.js", "extension/pages/popup.html", "extension/pages/app.html", "web/scripts/viewer.js", "web/index.html"]) {
     assert.ok(!read(path).includes("\u2014"), path);
+  }
+});
+
+test("invalid room format is distinct from a valid code with no registered host", () => {
+  assert.match(ROOM_CODE_FORMAT_ERROR, /format is invalid/);
+  assert.match(ROOM_NOT_FOUND_ERROR, /code format is valid, but no host is registered/);
+  assert.match(ROOM_NOT_FOUND_ERROR, /different server URLs/);
+  assert.equal(joinErrorText({ code: "room_not_found", message: "room not found" }), ROOM_NOT_FOUND_ERROR);
+  assert.equal(joinErrorText({ message: "room not found" }), ROOM_NOT_FOUND_ERROR);
+  assert.ok(isTerminalJoinError({ code: "room_not_found", message: "room not found" }));
+  assert.ok(isTerminalJoinError({ message: "room is full" }));
+  assert.ok(!isTerminalJoinError({ code: "peer_not_connected", message: "peer is not connected" }));
+});
+
+test("host only waits after joined registration and heartbeats the same room", () => {
+  const offscreen = read("extension/scripts/offscreen.js");
+  const background = read("extension/scripts/background.js");
+  assert.match(background, /status: "connecting", room, tabId, peerName: "", registered: false/);
+  assert.doesNotMatch(offscreen, /addEventListener\("open"[\s\S]*?report\("waiting"/);
+  assert.match(offscreen, /message\.type === "joined"/);
+  assert.match(offscreen, /registered = true/);
+  assert.match(offscreen, /startHeartbeat\(generation, currentSocket\)/);
+  assert.match(offscreen, /JSON\.stringify\(\{ type: "ping" \}\)/);
+  assert.match(offscreen, /registration check timed out, reconnecting to re-register the same room/);
+  assert.match(offscreen, /server restarted, re-registered the same room/);
+  assert.match(offscreen, /Room \$\{config\.room\} is no longer registered/);
+  assert.match(background, /verifyHostSession/);
+  assert.match(background, /host process stopped/);
+});
+
+test("viewers wait for approval only after joined and never auto-retry unknown rooms", () => {
+  for (const path of ["web/scripts/viewer.js", "extension/scripts/app.js"]) {
+    const viewer = read(path);
+    assert.match(viewer, /checking room registration/, path);
+    assert.match(viewer, /this\.joinedRoom = true;[\s\S]*?setStatus\("waiting-approval", WAITING_APPROVAL_TEXT\)/, path);
+    assert.match(viewer, /isTerminalJoinError\(message\)/, path);
+    assert.match(viewer, /failJoin\(joinErrorText\(message\),/, path);
+    assert.doesNotMatch(viewer, /Waiting for the host room to open/, path);
+    assert.doesNotMatch(viewer, /reconnectAttempt < 4/, path);
+    assert.doesNotMatch(viewer, /room code is not valid/, path);
   }
 });

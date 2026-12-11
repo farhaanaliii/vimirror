@@ -51,11 +51,14 @@ test("mouseButtonsMask keeps only left right middle bits", () => {
 });
 
 test("checkViMirrorServer accepts only ViMirror health identity", async () => {
-  const ok = async () => ({ ok: true, status: 200, json: async () => ({ status: "ok", service: "vimirror" }) });
+  const ok = async () => ({ ok: true, status: 200, json: async () => ({ status: "ok", service: "vimirror", instance: "instance-1", rooms: 0, connections: 1 }) });
   assert.equal((await checkViMirrorServer("ws://127.0.0.1:9001", ok)).service, "vimirror");
 
   const wrong = async () => ({ ok: true, status: 200, json: async () => ({ status: "ok", service: "other" }) });
   await assert.rejects(() => checkViMirrorServer("ws://127.0.0.1:9001", wrong), /not ViMirror/);
+
+  const oldBuild = async () => ({ ok: true, status: 200, json: async () => ({ status: "ok", service: "vimirror" }) });
+  await assert.rejects(() => checkViMirrorServer("ws://127.0.0.1:9001", oldBuild), /older build without room registration checks/);
 
   const down = async () => { throw new Error("refused"); };
   await assert.rejects(() => checkViMirrorServer("ws://127.0.0.1:9001", down), /Cannot reach ViMirror/);

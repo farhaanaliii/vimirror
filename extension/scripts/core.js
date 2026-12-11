@@ -283,3 +283,41 @@ export function wheelDelta(delta, mode, pageSize) {
 
   return delta;
 }
+
+export const ROOM_CODE_FORMAT_ERROR = "Room code format is invalid. Enter 8 letters or numbers like ABCD-EFGH, without 0, 1, I, or O.";
+export const ROOM_NOT_FOUND_ERROR = "Room not found on this ViMirror server. The code format is valid, but no host is registered with that code here. The host may have stopped, the ViMirror app may have restarted, or the host and viewer may be using different server URLs. Ask the host to check the host window or share again.";
+
+export function joinErrorCode(message) {
+  if (message.code) {
+    return message.code;
+  }
+
+  if (message.message === "room not found") {
+    return "room_not_found";
+  }
+
+  if (message.message === "room is full") {
+    return "room_full";
+  }
+
+  return "server_error";
+}
+
+export function isTerminalJoinError(message) {
+  const code = joinErrorCode(message);
+  return code === "room_not_found" || code === "room_full" || code === "too_many_rooms";
+}
+
+export function joinErrorText(message) {
+  const code = joinErrorCode(message);
+
+  if (code === "room_not_found") {
+    return ROOM_NOT_FOUND_ERROR;
+  }
+
+  if (code === "room_full") {
+    return "That room already has a viewer. Ask the host to stop sharing and share again for a new room code.";
+  }
+
+  return message.message;
+}

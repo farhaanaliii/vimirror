@@ -37,7 +37,8 @@ class PopupPage {
   async init() {
     this.bindEvents();
     window.lucide.createIcons();
-    this.session = await ExtensionStore.loadSession();
+    const response = await ExtensionStore.sendMessage({ type: "get-session" });
+    this.session = this.requireSession(response);
     this.render();
   }
 
@@ -54,6 +55,14 @@ class PopupPage {
   }
 
   hintText() {
+    if (this.session.status === "connecting" || this.session.status === "reconnecting") {
+      return `Room ${this.session.room} is not registered yet. Keep this window open while ViMirror reconnects to the server and re-registers the same room. Do not give the code to the viewer until this says Waiting for viewer.`;
+    }
+
+    if (this.session.status === "error") {
+      return this.session.error ? this.session.error : "Room registration was lost. Stop sharing and share again.";
+    }
+
     if (this.session.status === "awaiting-approval") {
       return "A viewer is waiting. Approve or Reject below. Nothing is streaming yet.";
     }
@@ -76,6 +85,7 @@ class PopupPage {
     this.refs.hostHint.textContent = this.hintText();
     this.refs.roomBox.classList.toggle("d-none", !this.session.room);
     this.refs.roomCode.textContent = this.session.room ? this.session.room : "----";
+    this.refs.copyRoom.disabled = this.session.registered !== true;
     this.refs.share.classList.toggle("d-none", hosting);
     this.refs.share.innerHTML = this.hostWindow ? '<i data-lucide="monitor-up"></i> Share the tab again' : '<i data-lucide="monitor-up"></i> Share this tab';
     this.refs.openHost.classList.toggle("d-none", !hosting || this.hostWindow);

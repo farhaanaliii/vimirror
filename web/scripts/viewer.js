@@ -1,5 +1,5 @@
 import { checkViMirrorServer, contentRect, formatBitrate, modifierMask, normalizedPoint, signalingUrl } from "./protocol.js";
-import { WAITING_APPROVAL_TEXT, clipboardText, normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl, wheelDelta } from "./core.js";
+import { WAITING_APPROVAL_TEXT, clipboardText, isTerminalJoinError, joinErrorText, normalizeRoomCode, reconnectDelayMs, ROOM_CODE_FORMAT_ERROR, sanitizeDisplayName, validateRoomCode, validateServerUrl, wheelDelta } from "./core.js";
 
 const STATUS_LABELS = { idle: "Idle", joining: "Joining", "waiting-approval": "Waiting for host approval", connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", error: "Error" };
 const SETTINGS_KEY = "vimirror-web-viewer";
@@ -324,6 +324,7 @@ class ViewerApp {
     this.status = "idle";
     this.reconnectAttempt = 0;
     this.reconnectTimer = null;
+    this.joinedRoom = false;
     this.statsTimer = null;
     this.lastBytes = 0;
     this.lastStatsAt = 0;
@@ -443,7 +444,7 @@ class ViewerApp {
     const normalized = normalizeRoomCode(room);
 
     if (!validateRoomCode(normalized)) {
-      throw new Error("room code is not valid");
+      throw new Error(ROOM_CODE_FORMAT_ERROR);
     }
 
     const current = this.settings.read();
@@ -456,6 +457,7 @@ class ViewerApp {
 
     this.joinName = sanitizeDisplayName(current.displayName) || "Web viewer";
     this.room = normalized;
+    this.joinedRoom = false;
     this.setStatus("joining", "Connecting to the ViMirror server...");
     this.socket = new WebSocket(signalingUrl(current.serverUrl, normalized, "viewer", this.joinName));
     this.socket.binaryType = "arraybuffer";
@@ -475,6 +477,7 @@ class ViewerApp {
     }
 
     this.room = "";
+    this.joinedRoom = false;
     this.setStatus("idle", "Enter a room code to watch a mirrored tab.");
   }
 
@@ -482,6 +485,7 @@ class ViewerApp {
     clearTimeout(this.reconnectTimer);
     this.closePeer();
     this.room = "";
+    this.joinedRoom = false;
 
     if (this.socket) {
       const socket = this.socket;
@@ -721,9 +725,23 @@ class ViewerApp {
     }
   };
 
+  failJoin(message, emptyText = message) {
+    clearTimeout(this.reconnectTimer);
+    this.joinedRoom = false;
+    this.closePeer();
+
+    if (this.socket) {
+      const socket = this.socket;
+      this.socket = null;
+      socket.close();
+    }
+
+    this.setStatus("error", emptyText);
+    this.showError(message);
+  }
+
   onSocketOpen = () => {
-    this.setStatus("waiting-approval", WAITING_APPROVAL_TEXT);
-    this.sendSignal({ kind: "join-request", name: this.joinName });
+    this.setStatus("joining", "Connected to the ViMirror server, checking room registration...");
   };
 
   onSocketMessage = async event => {
@@ -735,30 +753,28 @@ class ViewerApp {
     const message = JSON.parse(event.data);
 
     if (message.type === "joined") {
+      if (message.role !== "viewer" || message.room !== this.room || typeof message.instance !== "string" || !message.instance) {
+        this.failJoin("The server did not confirm this room registration. Update or restart ViMirror, then join again.");
+        return;
+      }
+
+      this.joinedRoom = true;
+      this.serverInstance = message.instance;
       this.reconnectAttempt = 0;
+      this.setStatus("waiting-approval", WAITING_APPROVAL_TEXT);
+      this.sendSignal({ kind: "join-request", name: this.joinName });
     } else if (message.type === "peer-joined") {
       this.sendSignal({ kind: "join-request", name: this.joinName });
     } else if (message.type === "room-closed" || message.type === "peer-left") {
       this.closeRoom();
     } else if (message.type === "error") {
-      if (message.message === "room not found" && this.reconnectAttempt < 4) {
-        this.reconnectAttempt += 1;
-        const room = this.room;
-        const socket = this.socket;
-        this.socket = null;
-        socket.close();
-        this.setStatus("joining", "Waiting for the host room to open...");
-        this.reconnectTimer = setTimeout(() => this.join(room).catch(error => this.showError(error.message)), 750);
+      if (isTerminalJoinError(message)) {
+        this.failJoin(joinErrorText(message), message.code === "room_full" || message.message === "room is full" ? "That room already has a viewer." : "Room not found. Check the host window, server URL, or ask the host to share again.");
         return;
       }
 
-      if (message.message === "room not found" || message.message === "room is full") {
-        this.room = "";
-        clearTimeout(this.reconnectTimer);
-      }
-
-      this.setStatus("error", message.message === "room not found" ? "Room not found. The host may have stopped sharing. Enter the new room code from the host window." : message.message);
-      this.showError(message.message === "room not found" ? "Room not found. Ask the host to share again and enter the new room code." : message.message);
+      this.setStatus("error", message.message);
+      this.showError(message.message);
     } else if (message.type === "signal") {
       await this.handleSignal(message.data);
     }
@@ -792,9 +808,15 @@ class ViewerApp {
       return;
     }
 
-    if (!this.room || this.status === "idle") {
+    if (!this.room || this.status === "idle" || this.status === "error" || !this.joinedRoom) {
+      if (this.room && this.status === "joining") {
+        this.failJoin("Server connection closed before room registration was confirmed. Check the ViMirror app and join again.");
+      }
+
       return;
     }
+
+    this.joinedRoom = false;
 
     if (!this.settings.read().autoReconnect) {
       this.setStatus("error", "Server connection lost.");
@@ -833,7 +855,7 @@ class ViewerApp {
   };
 
   onReconnectClick = async () => {
-    const room = this.room;
+    const room = this.room ? this.room : this.elements.joinCode.value;
     this.leave();
 
     try {

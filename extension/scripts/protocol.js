@@ -178,5 +178,9 @@ export async function checkViMirrorServer(serverUrl, fetchImpl = fetch) {
     throw new Error(`Something answered at ${serverUrl}, but it is not ViMirror. Check the bind address and port in the ViMirror app.`);
   }
 
+  if (typeof body.instance !== "string" || !body.instance || !Number.isInteger(body.rooms) || body.rooms < 0) {
+    throw new Error(`The ViMirror app at ${serverUrl} is an older build without room registration checks. Update or restart ViMirror, then share again.`);
+  }
+
   return body;
 }

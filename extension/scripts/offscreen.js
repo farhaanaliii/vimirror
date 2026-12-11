@@ -17,10 +17,26 @@ let lastBytes = 0;
 let lastStatsAt = 0;
 let recorder = null;
 let hostGeneration = 0;
+let registered = false;
+let serverInstance = "";
+let heartbeatTimer = null;
+let lastPongAt = 0;
 window.__vimirrorHost = { get peer() { return peer; }, get stream() { return stream; }, get channel() { return channel; } };
 
 function report(status, log, extra = {}) {
-  chrome.runtime.sendMessage({ type: "host-event", session: { status, peerName: viewerName, room: config.room, ...extra }, log }).catch(() => {});
+  chrome.runtime.sendMessage({ type: "host-event", session: { status, peerName: viewerName, room: config.room, registered, serverInstance, ...extra }, log }).catch(() => {});
+}
+
+function hostStatus() {
+  if (!registered) {
+    return "reconnecting";
+  }
+
+  if (approved) {
+    return "connecting";
+  }
+
+  return viewerName ? "awaiting-approval" : "waiting";
 }
 
 function sendSignal(data) {
@@ -111,7 +127,7 @@ async function createOffer() {
 
   peer.addEventListener("connectionstatechange", () => {
     if (peer && (peer.connectionState === "failed" || peer.connectionState === "disconnected")) {
-      report("waiting", "Viewer connection lost, waiting for reconnect");
+      report(hostStatus(), "Viewer connection lost, waiting for reconnect");
     }
   });
 
@@ -176,6 +192,10 @@ function startRelayFallback() {
 }
 
 async function approveViewer() {
+  if (!registered || !socket || socket.readyState !== WebSocket.OPEN) {
+    throw new Error("Room registration is lost. Wait for ViMirror to reconnect, or stop and share again.");
+  }
+
   if (approved) {
     return;
   }
@@ -190,8 +210,12 @@ async function approveViewer() {
 }
 
 function rejectViewer() {
+  if (!registered || !socket || socket.readyState !== WebSocket.OPEN) {
+    throw new Error("Room registration is lost. Wait for ViMirror to reconnect, or stop and share again.");
+  }
+
   sendSignal({ kind: "join-rejected" });
-  report("waiting", `Rejected viewer: ${viewerName}`);
+  report(hostStatus(), `Rejected viewer: ${viewerName}`);
   viewerName = "";
 }
 
@@ -228,7 +252,7 @@ async function handleSignal(data) {
   } else if (data.kind === "bye") {
     stopRelayFallback();
     closePeer();
-    report("waiting", "Viewer left, still sharing");
+    report(hostStatus(), "Viewer left, still sharing");
   }
 }
 
@@ -236,21 +260,70 @@ function isCurrentHost(generation, currentSocket) {
   return generation === hostGeneration && socket === currentSocket && config !== null;
 }
 
+function stopHeartbeat() {
+  clearInterval(heartbeatTimer);
+  heartbeatTimer = null;
+}
+
+function startHeartbeat(generation, currentSocket) {
+  stopHeartbeat();
+  lastPongAt = Date.now();
+  heartbeatTimer = setInterval(() => {
+    if (!isCurrentHost(generation, currentSocket)) {
+      stopHeartbeat();
+      return;
+    }
+
+    if (Date.now() - lastPongAt > 12000) {
+      registered = false;
+      report("reconnecting", `Room ${config.room} registration check timed out, reconnecting to re-register the same room`);
+      currentSocket.close();
+      return;
+    }
+
+    currentSocket.send(JSON.stringify({ type: "ping" }));
+  }, 5000);
+}
+
+function scheduleReconnect(generation, reason) {
+  if (generation !== hostGeneration || !config || reconnectTimer) {
+    return;
+  }
+
+  if (!config.settings.autoReconnect) {
+    report("error", `${reason} Room ${config.room} is no longer registered on the server. Stop sharing and share again.`);
+    return;
+  }
+
+  reconnectAttempt += 1;
+  const delay = reconnectDelayMs(reconnectAttempt);
+  report("reconnecting", `${reason} Reconnecting in ${Math.round(delay / 1000)}s to re-register room ${config.room}.`);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectSignaling(generation).catch(error => scheduleReconnect(generation, `Reconnect failed: ${error.message}.`));
+  }, delay);
+}
+
 async function connectSignaling(generation) {
   const name = sanitizeDisplayName(config.settings.displayName);
   const currentSocket = new WebSocket(signalingUrl(config.settings.serverUrl, config.room, "host", name));
   socket = currentSocket;
+  registered = false;
+  let joinedSettled = false;
   let settleJoined;
   const joined = new Promise((resolve, reject) => settleJoined = { resolve, reject });
-  const joinedTimer = setTimeout(() => settleJoined.reject(new Error("Timed out joining the ViMirror room.")), 10000);
+  const joinedTimer = setTimeout(() => {
+    if (!joinedSettled) {
+      joinedSettled = true;
+      settleJoined.reject(new Error("Timed out waiting for the server to confirm room registration."));
+      currentSocket.close();
+    }
+  }, 10000);
 
   currentSocket.addEventListener("open", () => {
-    if (!isCurrentHost(generation, currentSocket)) {
-      return;
+    if (isCurrentHost(generation, currentSocket)) {
+      report("connecting", `Connected to ViMirror server, registering room ${config.room}`);
     }
-
-    reconnectAttempt = 0;
-    report(approved ? "connecting" : viewerName ? "awaiting-approval" : "waiting", "Connected to ViMirror server");
   });
 
   currentSocket.addEventListener("message", async event => {
@@ -261,8 +334,33 @@ async function connectSignaling(generation) {
     const message = JSON.parse(event.data);
 
     if (message.type === "joined") {
+      if (message.role !== "host" || message.room !== config.room || typeof message.instance !== "string" || !message.instance) {
+        clearTimeout(joinedTimer);
+        joinedSettled = true;
+        settleJoined.reject(new Error("Server did not confirm this host room registration. Update or restart ViMirror, then share again."));
+        currentSocket.close();
+        return;
+      }
+
+      const previousInstance = serverInstance;
+      serverInstance = message.instance;
+      registered = true;
+      reconnectAttempt = 0;
       clearTimeout(joinedTimer);
+      joinedSettled = true;
       settleJoined.resolve();
+      startHeartbeat(generation, currentSocket);
+      report(hostStatus(), previousInstance && previousInstance !== serverInstance ? `ViMirror server restarted, re-registered the same room ${config.room}` : `Room ${config.room} registered on the ViMirror server`);
+    } else if (message.type === "pong") {
+      if (message.role !== "host" || message.room !== config.room || message.instance !== serverInstance || message.registered !== true) {
+        registered = false;
+        report("reconnecting", `Room ${config.room} registration changed, reconnecting to re-register the same room`);
+        currentSocket.close();
+        return;
+      }
+
+      lastPongAt = Date.now();
+      report(hostStatus(), "");
     } else if (message.type === "peer-joined") {
       viewerName = message.name;
 
@@ -273,28 +371,43 @@ async function connectSignaling(generation) {
       stopRelayFallback();
       closePeer();
       viewerName = "";
-      report("waiting", "Viewer left, still sharing");
+      report(hostStatus(), "Viewer left, still sharing");
     } else if (message.type === "signal") {
       await handleSignal(message.data);
     } else if (message.type === "error") {
-      clearTimeout(joinedTimer);
-      settleJoined.reject(new Error(`Server error: ${message.message}`));
-      report("error", `Server error: ${message.message}`);
+      if (message.code === "registration_lost" || !joinedSettled) {
+        registered = false;
+        clearTimeout(joinedTimer);
+
+        if (!joinedSettled) {
+          joinedSettled = true;
+          settleJoined.reject(new Error(`Server refused room registration: ${message.message}`));
+        }
+
+        report("reconnecting", `Room registration lost: ${message.message}. Reconnecting to re-register room ${config.room}.`);
+        currentSocket.close();
+      } else if (message.code !== "peer_not_connected") {
+        report(hostStatus(), `Server message: ${message.message}`);
+      }
     }
   });
 
-  currentSocket.addEventListener("close", async () => {
+  currentSocket.addEventListener("close", () => {
     clearTimeout(joinedTimer);
-    settleJoined.reject(new Error("ViMirror server connection closed before the room was ready."));
+    stopHeartbeat();
+    const wasRegistered = registered;
+    registered = false;
 
-    if (!isCurrentHost(generation, currentSocket) || !config.settings.autoReconnect) {
+    if (!joinedSettled) {
+      joinedSettled = true;
+      settleJoined.reject(new Error("ViMirror server connection closed before room registration was confirmed."));
+    }
+
+    if (!isCurrentHost(generation, currentSocket)) {
       return;
     }
 
-    reconnectAttempt += 1;
-    const delay = reconnectDelayMs(reconnectAttempt);
-    report("reconnecting", `Server connection lost, retrying in ${Math.round(delay / 1000)}s`);
-    reconnectTimer = setTimeout(() => connectSignaling(generation).catch(() => {}), delay);
+    scheduleReconnect(generation, wasRegistered ? "Server connection lost." : "Room registration was not confirmed.");
   });
 
   await joined;
@@ -334,7 +447,7 @@ function startStats() {
     const bitrate = lastBytes && now > lastStatsAt ? (bytes - lastBytes) * 8 * 1000 / (now - lastStatsAt) : 0;
     lastBytes = bytes;
     lastStatsAt = now;
-    chrome.runtime.sendMessage({ type: "host-event", session: { status: "live", room: config.room, peerName: viewerName, stats: { bitrate, fps, width, height, rtt, bytes } }, log: "" }).catch(() => {});
+    chrome.runtime.sendMessage({ type: "host-event", session: { status: "live", room: config.room, peerName: viewerName, registered, serverInstance, stats: { bitrate, fps, width, height, rtt, bytes } }, log: "" }).catch(() => {});
   }, 2000);
 }
 
@@ -348,6 +461,8 @@ async function startHost(message) {
   config = message;
   viewerName = "";
   approved = false;
+  registered = false;
+  serverInstance = "";
   reconnectAttempt = 0;
   await captureStream();
 
@@ -361,6 +476,10 @@ async function startHost(message) {
 function stopHost(reason) {
   hostGeneration += 1;
   clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  stopHeartbeat();
+  registered = false;
+  serverInstance = "";
   clearInterval(statsTimer);
   stopRelayFallback();
   sendSignal({ kind: "bye" });

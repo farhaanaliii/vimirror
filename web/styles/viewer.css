@@ -16,7 +16,15 @@
 }
 
 .viewer-empty {
+  padding-left: min(376px, 100vw);
+  padding-right: 12px;
   pointer-events: none;
+}
+
+@media (max-width: 700px) {
+  .viewer-empty {
+    padding-left: 12px;
+  }
 }
 
 #viewer-empty-text {
