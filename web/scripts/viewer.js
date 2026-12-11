@@ -410,7 +410,8 @@ class ViewerApp {
   setStatus(status, emptyText) {
     this.status = status;
     this.elements.statusText.textContent = STATUS_LABELS[status] ? STATUS_LABELS[status] : status;
-    this.elements.statusPill.className = `badge rounded-pill d-inline-flex align-items-center gap-2 bg-body-tertiary text-body status-${status}`;
+    const badge = { live: "text-bg-success", error: "text-bg-danger", joining: "text-bg-warning", connecting: "text-bg-warning", "waiting-approval": "text-bg-warning", reconnecting: "text-bg-warning" };
+    this.elements.statusPill.className = `badge ${badge[status] ? badge[status] : "text-bg-secondary"}`;
 
     if (emptyText) {
       this.elements.emptyText.textContent = emptyText;

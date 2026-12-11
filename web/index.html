@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,92 +10,92 @@
 </head>
 <body class="overflow-hidden">
 <div id="app" class="viewer-app position-relative vw-100">
-  <div id="viewer-stage" class="viewer-stage position-absolute top-0 start-0 w-100 h-100" tabindex="0" aria-label="Mirrored tab. Click, right-click, scroll, and type to control when the host allows it.">
+  <div id="viewer-stage" class="viewer-stage bg-dark position-absolute top-0 start-0 w-100 h-100" tabindex="0" aria-label="Mirrored tab. Click, right-click, scroll, and type to control when the host allows it.">
     <video id="viewer-video" class="d-block w-100 h-100 object-fit-contain" autoplay playsinline muted></video>
-    <div id="viewer-empty" class="viewer-empty position-absolute top-0 start-0 w-100 h-100 d-flex flex-column align-items-center justify-content-center text-center gap-2 px-3 py-5 text-body-secondary">
+    <div id="viewer-empty" class="viewer-empty position-absolute top-0 start-0 w-100 h-100 d-flex flex-column align-items-center justify-content-center text-center gap-2 px-3 py-5 text-white-50">
       <i data-lucide="monitor-play"></i>
       <div id="viewer-empty-text">Enter a room code to watch a mirrored tab.</div>
     </div>
   </div>
 
-  <header id="topbar" class="navbar flex-nowrap position-absolute top-0 start-0 end-0 z-3 px-2 py-1 border-bottom viewer-bar viewer-chrome">
-    <span class="navbar-brand d-flex align-items-center gap-2 m-0 p-0 fs-6 fw-bold">
-      <img src="icon-128.png" alt="" width="28" height="28">
+  <header id="topbar" class="navbar navbar-expand bg-body-tertiary border-bottom flex-nowrap position-absolute top-0 start-0 end-0 z-3 py-1 viewer-chrome">
+    <div class="container-fluid gap-2">
+    <span class="navbar-brand d-flex align-items-center gap-2 m-0 p-0">
+      <img src="icon-128.png" alt="" width="30" height="30">
       <span class="d-none d-sm-inline">ViMirror</span>
     </span>
-    <span id="status-pill" class="badge rounded-pill d-inline-flex align-items-center gap-2 bg-body-tertiary text-body text-nowrap status-idle"><span class="status-dot"></span><span id="status-text">Idle</span></span>
+    <span id="status-pill" class="badge text-bg-secondary text-nowrap"><span id="status-text">Idle</span></span>
     <span id="control-state" class="badge text-bg-secondary d-none">Control unknown</span>
     <div class="ms-auto d-flex align-items-center gap-2">
-      <span id="stats" class="text-body-secondary small text-nowrap d-none d-md-inline"></span>
-      <span id="latency" class="text-body-secondary small text-nowrap d-none d-md-inline"></span>
-      <button id="toggle-panel" class="btn viewer-icon-btn d-inline-flex align-items-center justify-content-center p-0" type="button" title="Room and settings" aria-label="Room and settings"><i data-lucide="settings-2"></i></button>
-      <button id="collapse-controls" class="btn viewer-icon-btn d-inline-flex align-items-center justify-content-center p-0" type="button" title="Hide controls" aria-label="Hide controls"><i data-lucide="chevrons-up"></i></button>
+      <span id="stats" class="navbar-text small text-nowrap d-none d-md-inline py-0"></span>
+      <span id="latency" class="navbar-text small text-nowrap d-none d-md-inline py-0"></span>
+      <button id="toggle-panel" class="btn btn-outline-secondary btn-sm" type="button" title="Room and settings" aria-label="Room and settings"><i data-lucide="settings-2"></i></button>
+      <button id="collapse-controls" class="btn btn-outline-secondary btn-sm" type="button" title="Hide controls" aria-label="Hide controls"><i data-lucide="chevrons-up"></i></button>
+    </div>
     </div>
   </header>
 
-  <div id="error" class="alert alert-danger shadow position-absolute start-50 translate-middle-x z-3 py-2 px-3 mb-0 viewer-alert d-none" role="alert"></div>
-  <div id="notice" class="alert alert-success shadow position-absolute start-50 translate-middle-x z-3 py-2 px-3 mb-0 viewer-alert d-none" role="status"></div>
+  <div id="error" class="alert alert-danger shadow-sm position-absolute start-50 translate-middle-x z-3 py-2 px-3 mb-0 viewer-alert d-none" role="alert"></div>
+  <div id="notice" class="alert alert-success shadow-sm position-absolute start-50 translate-middle-x z-3 py-2 px-3 mb-0 viewer-alert d-none" role="status"></div>
 
-  <section id="join-panel" class="card shadow position-absolute z-2 viewer-panel" aria-label="Join a mirror">
-    <div class="card-body p-3">
+  <section id="join-panel" class="card shadow-sm position-absolute z-2 viewer-panel" aria-label="Join a mirror">
+    <div class="card-header">Join a mirror</div>
+    <div class="card-body">
       <div class="mb-3">
-        <label class="form-label small fw-semibold mb-1" for="join-code">Room code</label>
+        <label class="form-label" for="join-code">Room code</label>
         <input id="join-code" class="form-control text-uppercase" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false">
       </div>
       <div class="mb-3">
-        <label class="form-label small fw-semibold mb-1" for="display-name">Your name</label>
+        <label class="form-label" for="display-name">Your name</label>
         <input id="display-name" class="form-control" maxlength="40" value="Web viewer">
       </div>
       <div class="d-flex gap-2">
-        <button id="join" class="btn btn-primary fw-semibold flex-fill d-inline-flex align-items-center justify-content-center gap-1" type="button"><i data-lucide="log-in"></i> Join</button>
-        <button id="leave" class="btn btn-outline-light fw-semibold flex-fill d-inline-flex align-items-center justify-content-center gap-1 d-none" type="button"><i data-lucide="log-out"></i> Leave</button>
-        <button id="reconnect" class="btn btn-secondary fw-semibold flex-fill d-inline-flex align-items-center justify-content-center gap-1 d-none" type="button"><i data-lucide="refresh-cw"></i> Reconnect</button>
+        <button id="join" class="btn btn-primary flex-fill" type="button"><i data-lucide="log-in"></i> Join</button>
+        <button id="leave" class="btn btn-outline-secondary flex-fill d-none" type="button"><i data-lucide="log-out"></i> Leave</button>
+        <button id="reconnect" class="btn btn-secondary flex-fill d-none" type="button"><i data-lucide="refresh-cw"></i> Reconnect</button>
       </div>
-      <button class="btn btn-link p-0 mt-3 text-decoration-none small fw-semibold" type="button" data-bs-toggle="collapse" data-bs-target="#server-settings" aria-expanded="false" aria-controls="server-settings">Server settings</button>
+      <button class="btn btn-link px-0 mt-2" type="button" data-bs-toggle="collapse" data-bs-target="#server-settings" aria-expanded="false" aria-controls="server-settings">Server settings</button>
       <div id="server-settings" class="collapse">
-        <label class="form-label small fw-semibold mb-1 mt-2" for="server-url">Server URL</label>
+        <label class="form-label mt-2" for="server-url">Server URL</label>
         <input id="server-url" class="form-control" spellcheck="false">
         <div class="form-text">Defaults to this server. Use wss:// for a remote server.</div>
-        <label class="form-label small fw-semibold mb-1 mt-2" for="ice-servers">ICE servers</label>
+        <label class="form-label mt-2" for="ice-servers">ICE servers</label>
         <input id="ice-servers" class="form-control" placeholder="Optional STUN or TURN URLs" spellcheck="false">
         <div class="form-check form-switch mt-2"><input id="auto-reconnect" class="form-check-input" type="checkbox" checked><label class="form-check-label" for="auto-reconnect">Reconnect automatically</label></div>
         <div class="form-check form-switch"><input id="allow-relay-fallback" class="form-check-input" type="checkbox" checked><label class="form-check-label" for="allow-relay-fallback">Relay through server if peer to peer fails</label></div>
       </div>
-      <p class="text-body-secondary small mt-3 mb-0">Host approves before video is sent. In the mirror: click, right-click, drag, scroll, type. Ctrl+V pastes to the host, Ctrl+C copies the host selection.</p>
+      <p class="form-text mt-3 mb-0">Host approves before video is sent. In the mirror: click, right-click, drag, scroll, type. Ctrl+V pastes to the host, Ctrl+C copies the host selection.</p>
     </div>
   </section>
 
-  <section id="clipboard-panel" class="card shadow position-absolute z-2 viewer-panel viewer-panel-clipboard d-none" aria-label="Clipboard">
-    <div class="card-body p-3">
-      <div class="d-flex align-items-center justify-content-between gap-2">
-        <strong>Clipboard</strong>
-        <button id="close-clipboard" class="btn viewer-icon-btn d-inline-flex align-items-center justify-content-center p-0" type="button" title="Close clipboard" aria-label="Close clipboard"><i data-lucide="x"></i></button>
-      </div>
-      <textarea id="clipboard-text" class="form-control mt-2" rows="4" placeholder="Paste text here if the browser blocks clipboard access, then send it to the host. Copied host text also lands here."></textarea>
+  <section id="clipboard-panel" class="card shadow-sm position-absolute z-2 viewer-panel viewer-panel-clipboard d-none" aria-label="Clipboard">
+    <div class="card-header d-flex align-items-center justify-content-between">Clipboard<button id="close-clipboard" class="btn-close" type="button" aria-label="Close clipboard"></button></div>
+    <div class="card-body">
+      <textarea id="clipboard-text" class="form-control" rows="4" placeholder="Paste text here if the browser blocks clipboard access, then send it to the host. Copied host text also lands here."></textarea>
       <div class="btn-group w-100 mt-2" role="group" aria-label="Clipboard actions">
-        <button id="clipboard-send" class="btn btn-primary btn-sm fw-semibold d-inline-flex align-items-center justify-content-center gap-1" type="button"><i data-lucide="send"></i> Send to host</button>
-        <button id="clipboard-copy-local" class="btn btn-secondary btn-sm fw-semibold d-inline-flex align-items-center justify-content-center gap-1" type="button"><i data-lucide="copy"></i> Copy this text</button>
+        <button id="clipboard-send" class="btn btn-primary btn-sm" type="button"><i data-lucide="send"></i> Send to host</button>
+        <button id="clipboard-copy-local" class="btn btn-outline-secondary btn-sm" type="button"><i data-lucide="copy"></i> Copy this text</button>
       </div>
     </div>
   </section>
 
-  <nav id="toolbar" class="btn-toolbar flex-nowrap position-absolute bottom-0 start-50 translate-middle-x z-3 align-items-center gap-1 px-2 py-1 mb-3 border rounded-pill shadow viewer-bar viewer-toolbar viewer-chrome" aria-label="Viewer controls">
-    <select id="viewer-quality" class="form-select form-select-sm w-auto me-1" aria-label="Viewer quality">
+  <nav id="toolbar" class="btn-toolbar flex-nowrap position-absolute bottom-0 start-50 translate-middle-x z-3 align-items-center gap-2 px-2 py-2 mb-3 bg-body-tertiary border rounded shadow-sm viewer-toolbar viewer-chrome" aria-label="Viewer controls">
+    <select id="viewer-quality" class="form-select form-select-sm w-auto" aria-label="Viewer quality">
       <option value="saver">Saver</option>
       <option value="balanced" selected>Balanced</option>
       <option value="sharp">Sharp</option>
     </select>
     <div class="btn-group" role="group" aria-label="Clipboard and display">
-      <button id="paste-host" class="btn viewer-icon-btn d-inline-flex align-items-center justify-content-center p-0" type="button" title="Paste clipboard to host (Ctrl+V in mirror)" aria-label="Paste clipboard to host"><i data-lucide="clipboard-paste"></i></button>
-      <button id="copy-host" class="btn viewer-icon-btn d-inline-flex align-items-center justify-content-center p-0" type="button" title="Copy host selection (Ctrl+C in mirror)" aria-label="Copy host selection"><i data-lucide="clipboard-copy"></i></button>
-      <button id="toggle-clipboard" class="btn viewer-icon-btn d-inline-flex align-items-center justify-content-center p-0" type="button" title="Clipboard box" aria-label="Clipboard box"><i data-lucide="clipboard"></i></button>
-      <button id="mute" class="btn viewer-icon-btn d-inline-flex align-items-center justify-content-center p-0" type="button" title="Unmute" aria-label="Unmute"><i data-lucide="volume-x"></i></button>
-      <button id="snapshot" class="btn viewer-icon-btn d-inline-flex align-items-center justify-content-center p-0" type="button" title="Snapshot" aria-label="Snapshot"><i data-lucide="camera"></i></button>
-      <button id="fullscreen" class="btn viewer-icon-btn d-inline-flex align-items-center justify-content-center p-0" type="button" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
+      <button id="paste-host" class="btn btn-outline-secondary btn-sm" type="button" title="Paste clipboard to host (Ctrl+V in mirror)" aria-label="Paste clipboard to host"><i data-lucide="clipboard-paste"></i></button>
+      <button id="copy-host" class="btn btn-outline-secondary btn-sm" type="button" title="Copy host selection (Ctrl+C in mirror)" aria-label="Copy host selection"><i data-lucide="clipboard-copy"></i></button>
+      <button id="toggle-clipboard" class="btn btn-outline-secondary btn-sm" type="button" title="Clipboard box" aria-label="Clipboard box"><i data-lucide="clipboard"></i></button>
+      <button id="mute" class="btn btn-outline-secondary btn-sm" type="button" title="Unmute" aria-label="Unmute"><i data-lucide="volume-x"></i></button>
+      <button id="snapshot" class="btn btn-outline-secondary btn-sm" type="button" title="Snapshot" aria-label="Snapshot"><i data-lucide="camera"></i></button>
+      <button id="fullscreen" class="btn btn-outline-secondary btn-sm" type="button" title="Fullscreen" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
     </div>
   </nav>
 
-  <button id="show-controls" class="btn viewer-icon-btn position-absolute top-0 end-0 z-3 m-2 border viewer-bar d-inline-flex align-items-center justify-content-center p-0 d-none" type="button" title="Show controls" aria-label="Show controls"><i data-lucide="chevrons-down"></i></button>
+  <button id="show-controls" class="btn btn-secondary btn-sm shadow-sm position-absolute top-0 end-0 z-3 m-2 d-none" type="button" title="Show controls" aria-label="Show controls"><i data-lucide="chevrons-down"></i></button>
 </div>
 
 <script src="vendor/bootstrap.bundle.min.js"></script>
