@@ -19,6 +19,11 @@
   pointer-events: none;
 }
 
+#viewer-empty-text {
+  line-height: 1.5;
+  max-width: 640px;
+}
+
 .viewer-empty .lucide {
   height: 40px;
   width: 40px;

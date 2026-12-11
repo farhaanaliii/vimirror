@@ -1,5 +1,5 @@
 import { AlertBox, DEFAULT_SETTINGS, ExtensionStore, StatusBadge } from "./common.js";
-import { normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl } from "./core.js";
+import { WAITING_APPROVAL_TEXT, approvalRequestText, normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl } from "./core.js";
 import { contentRect, formatBitrate, formatBytes, modifierMask, normalizedPoint, checkViMirrorServer, signalingUrl } from "./protocol.js";
 
 class ViewerSession {
@@ -133,7 +133,7 @@ class ViewerSession {
 
   onSocketOpen(name) {
     this.reconnectAttempt = 0;
-    this.setStatus("waiting-approval", "Waiting for the host to approve...");
+    this.setStatus("waiting-approval", WAITING_APPROVAL_TEXT);
     this.sendSignal({ kind: "join-request", name });
   }
 
@@ -149,7 +149,7 @@ class ViewerSession {
       this.sendSignal({ kind: "join-request", name });
     } else if (message.type === "peer-left") {
       this.closePeer();
-      this.setStatus("waiting-approval", "Host left. Waiting for the host to return...");
+      this.setStatus("waiting-approval", "Host left. Waiting for the host to share again. When they do, they approve you in the ViMirror host window that opens when sharing starts.");
     } else if (message.type === "error") {
       this.setStatus("error", message.message);
       this.callbacks.onError(message.message);
@@ -163,7 +163,7 @@ class ViewerSession {
       this.setStatus("connecting", "Approved. Connecting video...");
     } else if (data.kind === "join-rejected") {
       this.leave();
-      this.callbacks.onError("The host rejected the join request.");
+      this.callbacks.onError("The host rejected the join request. If this was a mistake, join again and ask the host to click Approve in the ViMirror host window.");
     } else if (data.kind === "relay-start") {
       this.startRelayPlayback(data.mimeType);
     } else if (data.kind === "control-state" || data.kind === "pong") {
@@ -174,7 +174,7 @@ class ViewerSession {
       await this.peer.addIceCandidate(data.candidate);
     } else if (data.kind === "bye") {
       this.closePeer();
-      this.setStatus("waiting-approval", "Host stopped sharing.");
+      this.setStatus("waiting-approval", "Host stopped sharing. Ask the host to share again. They approve you in the ViMirror host window that opens when sharing starts.");
     }
   }
 
@@ -460,6 +460,8 @@ class AppPage {
       approvalText: document.getElementById("approval-text"),
       approve: document.getElementById("approve"),
       reject: document.getElementById("reject"),
+      openHost: document.getElementById("open-host"),
+      openHostCard: document.getElementById("open-host-card"),
       controlToggle: document.getElementById("control-toggle"),
       hostQuality: document.getElementById("host-quality"),
       stopHost: document.getElementById("stop-host"),
@@ -501,6 +503,7 @@ class AppPage {
     };
     this.settings = { ...DEFAULT_SETTINGS };
     this.session = { role: "idle", status: "idle" };
+    this.previousHostStatus = "idle";
     this.lastMoveAt = 0;
     this.statusBadge = new StatusBadge(this.refs.statusPill, this.refs.statusText);
     this.errorAlert = new AlertBox(this.refs.error);
@@ -550,6 +553,8 @@ class AppPage {
   bindHostControls() {
     this.refs.approve.addEventListener("click", this.onApproveClick);
     this.refs.reject.addEventListener("click", this.onRejectClick);
+    this.refs.openHost.addEventListener("click", this.onOpenHostClick);
+    this.refs.openHostCard.addEventListener("click", this.onOpenHostClick);
     this.refs.stopHost.addEventListener("click", this.onStopHostClick);
     this.refs.copyRoom.addEventListener("click", this.onCopyRoomClick);
     this.refs.controlToggle.addEventListener("change", this.onControlToggleChange);
@@ -589,10 +594,29 @@ class AppPage {
     this.statusBadge.render(status);
     this.refs.hostRoom.classList.toggle("d-none", !this.session.room);
     this.refs.roomCode.textContent = this.session.room ? this.session.room : "----";
-    this.refs.approvalBox.classList.toggle("d-none", this.session.status !== "awaiting-approval");
-    this.refs.approvalText.textContent = this.session.peerName ? `${this.session.peerName} wants to watch your shared tab.` : "A viewer wants to watch your shared tab.";
+    const awaiting = this.session.status === "awaiting-approval";
+    this.refs.approvalBox.classList.toggle("d-none", !awaiting);
+    this.refs.approvalText.textContent = approvalRequestText(this.session.peerName, this.session.controlEnabled !== false);
+    this.refs.approve.disabled = false;
+    this.refs.reject.disabled = false;
+    this.refs.openHostCard.classList.toggle("d-none", this.session.role !== "host");
+    const openHostLabel = awaiting ? "approve" : "open";
+
+    if (this.refs.openHostCard.dataset.label !== openHostLabel) {
+      this.refs.openHostCard.dataset.label = openHostLabel;
+      this.refs.openHostCard.innerHTML = awaiting ? '<i data-lucide="app-window"></i> Open host window to approve' : '<i data-lucide="app-window"></i> Open host window';
+      window.lucide.createIcons();
+    }
     this.refs.stopHost.classList.toggle("d-none", this.session.role !== "host");
     this.refs.controlToggle.checked = this.session.controlEnabled !== false;
+    this.refs.controlToggle.disabled = this.session.role !== "host";
+
+    if (awaiting && this.previousHostStatus !== "awaiting-approval") {
+      this.refs.approvalBox.scrollIntoView({ block: "nearest" });
+      this.refs.approvalBox.focus({ preventScroll: true });
+    }
+
+    this.previousHostStatus = this.session.status;
     this.refs.statRole.textContent = this.viewer.status !== "idle" ? "Viewer" : this.session.role === "host" ? "Host" : "Idle";
     this.refs.statState.textContent = StatusBadge.labels[status] ? StatusBadge.labels[status] : status;
     this.refs.statPeer.textContent = this.session.peerName ? this.session.peerName : this.viewer.room ? `Room ${this.viewer.room}` : "None";
@@ -669,12 +693,30 @@ class AppPage {
     await this.viewer.join(room);
   };
 
-  onApproveClick = async () => {
-    await ExtensionStore.sendMessage({ type: "approve-viewer" });
+  decideViewer = async type => {
+    this.errorAlert.clear();
+    this.refs.approve.disabled = true;
+    this.refs.reject.disabled = true;
+    const response = await ExtensionStore.sendMessage({ type });
+
+    if (!response.ok) {
+      this.refs.approve.disabled = false;
+      this.refs.reject.disabled = false;
+      this.errorAlert.show(response.error);
+    }
   };
 
-  onRejectClick = async () => {
-    await ExtensionStore.sendMessage({ type: "reject-viewer" });
+  onApproveClick = () => this.decideViewer("approve-viewer");
+
+  onRejectClick = () => this.decideViewer("reject-viewer");
+
+  onOpenHostClick = async () => {
+    this.errorAlert.clear();
+    const response = await ExtensionStore.sendMessage({ type: "open-host-window", tabId: this.session.tabId });
+
+    if (!response.ok) {
+      this.errorAlert.show(response.error);
+    }
   };
 
   onStopHostClick = async () => {
@@ -684,12 +726,21 @@ class AppPage {
   };
 
   onCopyRoomClick = async () => {
-    await navigator.clipboard.writeText(this.session.room);
-    this.noticeAlert.show("Room code copied.", 3500);
+    try {
+      await navigator.clipboard.writeText(this.session.room);
+      this.noticeAlert.show("Room code copied.", 3500);
+    } catch {
+      this.errorAlert.show("Copy failed. Select the room code above and copy it manually.");
+    }
   };
 
   onControlToggleChange = async event => {
-    await ExtensionStore.sendMessage({ type: "set-control", enabled: event.target.checked });
+    const response = await ExtensionStore.sendMessage({ type: "set-control", enabled: event.target.checked });
+
+    if (!response.ok) {
+      this.errorAlert.show(response.error);
+      this.renderSession();
+    }
   };
 
   onHostQualityChange = async event => {

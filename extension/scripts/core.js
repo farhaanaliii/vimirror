@@ -196,6 +196,78 @@ export function clipboardText(text) {
   return [...text].slice(0, MAX_CLIPBOARD_CHARS).join("");
 }
 
+export const APPROVAL_NOTIFICATION_ID = "vimirror-approval";
+export const WAITING_APPROVAL_TEXT = "Waiting for the host to approve. On the host computer, the host clicks Approve in the ViMirror host window that opened when sharing started. They can also approve from the ViMirror notification or the top of the ViMirror extension app page. Video starts only after approval.";
+
+export function approvalRequestText(peerName, controlEnabled) {
+  const name = typeof peerName === "string" ? sanitizeDisplayName(peerName) : "";
+  const who = name ? name : "A viewer";
+  const control = controlEnabled ? "Remote control is on, so the viewer can click and type in the tab after approval." : "Remote control is off, so the viewer can only watch after approval.";
+  return `${who} wants to watch your shared tab. Nothing is streaming yet. ${control}`;
+}
+
+export function approvalNotification(peerName, controlEnabled) {
+  return {
+    type: "basic",
+    title: "ViMirror: approval needed",
+    message: `${approvalRequestText(peerName, controlEnabled)} Click Approve or Reject here, or use the ViMirror host window.`,
+    buttons: [{ title: "Approve" }, { title: "Reject" }],
+    priority: 2,
+    requireInteraction: true
+  };
+}
+
+export function notificationButtonDecision(buttonIndex) {
+  if (buttonIndex === 0) {
+    return "approve-viewer";
+  }
+
+  if (buttonIndex === 1) {
+    return "reject-viewer";
+  }
+
+  return null;
+}
+
+export function badgeForStatus(status) {
+  switch (status) {
+    case "awaiting-approval":
+      return { text: "1", color: "#dc3545", title: "ViMirror: viewer waiting - click to approve or reject" };
+    case "waiting":
+      return { text: "WAIT", color: "#0d6efd", title: "ViMirror: sharing, waiting for a viewer" };
+    case "connecting":
+      return { text: "WAIT", color: "#0d6efd", title: "ViMirror: viewer approved, connecting" };
+    case "reconnecting":
+      return { text: "WAIT", color: "#fd7e14", title: "ViMirror: reconnecting" };
+    case "live":
+      return { text: "LIVE", color: "#198754", title: "ViMirror: sharing live" };
+    case "error":
+      return { text: "!", color: "#dc3545", title: "ViMirror: sharing error - click for details" };
+    default:
+      return { text: "", color: "#6c757d", title: "ViMirror" };
+  }
+}
+
+export function approvalTransition(previous, next) {
+  if (next.status !== "awaiting-approval") {
+    return false;
+  }
+
+  return previous.status !== "awaiting-approval" || previous.peerName !== next.peerName;
+}
+
+export function hostWindowPath(tabId) {
+  if (Number.isInteger(tabId) && tabId > 0) {
+    return `pages/popup.html?mode=host&tabId=${tabId}`;
+  }
+
+  return "pages/popup.html?mode=host";
+}
+
+export function isHostWindowMode(search) {
+  return new URLSearchParams(search).get("mode") === "host";
+}
+
 export function wheelDelta(delta, mode, pageSize) {
   if (!Number.isFinite(delta)) {
     return 0;

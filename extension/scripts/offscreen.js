@@ -175,6 +175,10 @@ function startRelayFallback() {
 }
 
 async function approveViewer() {
+  if (approved) {
+    return;
+  }
+
   approved = true;
   lastApprovedName = viewerName;
   lastApprovedAt = Date.now();
@@ -193,6 +197,13 @@ function rejectViewer() {
 async function handleSignal(data) {
   if (data.kind === "join-request") {
     viewerName = data.name;
+
+    if (approved) {
+      sendSignal({ kind: "join-approved" });
+      sendSignal({ kind: "control-state", enabled: config.settings.controlEnabled });
+      return;
+    }
+
     const reconnect = config.settings.autoApproveReconnect && viewerName === lastApprovedName && Date.now() - lastApprovedAt < 120000;
 
     if (reconnect) {
@@ -226,7 +237,7 @@ async function connectSignaling() {
 
   socket.addEventListener("open", () => {
     reconnectAttempt = 0;
-    report(viewerName ? "awaiting-approval" : "waiting", "Connected to ViMirror server");
+    report(approved ? "connecting" : viewerName ? "awaiting-approval" : "waiting", "Connected to ViMirror server");
   });
 
   socket.addEventListener("message", async event => {
@@ -234,7 +245,10 @@ async function connectSignaling() {
 
     if (message.type === "peer-joined") {
       viewerName = message.name;
-      report("awaiting-approval", `Viewer joined: ${viewerName}`);
+
+      if (!approved) {
+        report("awaiting-approval", `Viewer joined: ${viewerName}`);
+      }
     } else if (message.type === "peer-left") {
       stopRelayFallback();
       closePeer();

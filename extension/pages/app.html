@@ -23,6 +23,20 @@
   <div id="error" class="alert alert-danger d-none" role="alert"></div>
   <div id="notice" class="alert alert-success d-none" role="alert"></div>
 
+  <div id="approval-box" class="alert alert-warning border border-warning shadow-sm d-none" role="alert" tabindex="-1">
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      <div class="flex-fill">
+        <div class="alert-heading h5 mb-1"><i data-lucide="bell-ring"></i> Approval needed</div>
+        <div id="approval-text"></div>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <button id="approve" class="btn btn-success px-4 py-2 fw-semibold" type="button"><i data-lucide="check"></i> Approve</button>
+        <button id="reject" class="btn btn-outline-danger px-4 py-2 fw-semibold" type="button"><i data-lucide="x"></i> Reject</button>
+        <button id="open-host" class="btn btn-dark px-3 py-2" type="button"><i data-lucide="app-window"></i> Open host window</button>
+      </div>
+    </div>
+  </div>
+
   <ul class="nav nav-tabs" role="tablist">
     <li class="nav-item" role="presentation"><button id="tab-mirror-button" class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-mirror" type="button" role="tab" aria-controls="tab-mirror" aria-selected="true"><i data-lucide="monitor"></i> Mirror</button></li>
     <li class="nav-item" role="presentation"><button id="tab-settings-button" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-settings" type="button" role="tab" aria-controls="tab-settings" aria-selected="false"><i data-lucide="settings"></i> Settings</button></li>
@@ -36,20 +50,13 @@
           <div class="card h-100 shadow-sm">
             <div class="card-body">
               <h2 class="card-title h5"><i data-lucide="monitor-up"></i> Share from this profile</h2>
-              <p class="text-body-secondary small">Open the tab you want to share, click the ViMirror toolbar button there, then give the room code to the other profile. Nothing streams until you approve the viewer.</p>
+              <p class="text-body-secondary small">Open the tab you want to share and click Share in the ViMirror toolbar popup. A ViMirror host window then stays open with the room code and approval buttons. Give the room code to the other profile. Nothing streams until you approve the viewer in the host window, the notification, or the approval banner at the top of this page.</p>
               <div id="host-room" class="text-center my-3 d-none">
                 <div class="text-body-secondary small text-uppercase">Room code</div>
-                <div id="room-code" class="fs-2 fw-bold font-monospace">----</div>
+                <div id="room-code" class="fs-2 fw-bold font-monospace user-select-all">----</div>
                 <button id="copy-room" class="btn btn-outline-primary btn-sm" type="button"><i data-lucide="copy"></i> Copy code</button>
               </div>
-              <div id="approval-box" class="alert alert-primary d-none" role="alert">
-                <div class="alert-heading h6">Viewer waiting</div>
-                <div id="approval-text" class="small mb-2"></div>
-                <div class="d-flex gap-2">
-                  <button id="approve" class="btn btn-primary btn-sm flex-fill" type="button"><i data-lucide="check"></i> Approve</button>
-                  <button id="reject" class="btn btn-outline-danger btn-sm flex-fill" type="button"><i data-lucide="x"></i> Reject</button>
-                </div>
-              </div>
+              <button id="open-host-card" class="btn btn-warning fw-semibold w-100 mb-3 d-none" type="button"><i data-lucide="app-window"></i> Open host window</button>
               <div class="form-check form-switch mb-3">
                 <input id="control-toggle" class="form-check-input" type="checkbox" checked>
                 <label class="form-check-label" for="control-toggle">Allow remote control</label>

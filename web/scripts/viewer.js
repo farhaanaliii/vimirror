@@ -1,5 +1,5 @@
 import { checkViMirrorServer, contentRect, formatBitrate, modifierMask, normalizedPoint, signalingUrl } from "./protocol.js";
-import { clipboardText, normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl, wheelDelta } from "./core.js";
+import { WAITING_APPROVAL_TEXT, clipboardText, normalizeRoomCode, reconnectDelayMs, sanitizeDisplayName, validateRoomCode, validateServerUrl, wheelDelta } from "./core.js";
 
 const STATUS_LABELS = { idle: "Idle", joining: "Joining", "waiting-approval": "Waiting for host approval", connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", error: "Error" };
 const SETTINGS_KEY = "vimirror-web-viewer";
@@ -709,7 +709,7 @@ class ViewerApp {
 
   onSocketOpen = () => {
     this.reconnectAttempt = 0;
-    this.setStatus("waiting-approval", "Waiting for the host to approve...");
+    this.setStatus("waiting-approval", WAITING_APPROVAL_TEXT);
     this.sendSignal({ kind: "join-request", name: this.joinName });
   };
 
@@ -725,7 +725,7 @@ class ViewerApp {
       this.sendSignal({ kind: "join-request", name: this.joinName });
     } else if (message.type === "peer-left") {
       this.closePeer();
-      this.setStatus("waiting-approval", "Host left. Waiting for the host to return...");
+      this.setStatus("waiting-approval", "Host left. Waiting for the host to share again. When they do, they approve you in the ViMirror host window that opens when sharing starts.");
     } else if (message.type === "error") {
       this.setStatus("error", message.message);
       this.showError(message.message);
@@ -739,7 +739,7 @@ class ViewerApp {
       this.setStatus("connecting", "Approved. Connecting video...");
     } else if (data.kind === "join-rejected") {
       this.leave();
-      this.showError("The host rejected the join request.");
+      this.showError("The host rejected the join request. If this was a mistake, join again and ask the host to click Approve in the ViMirror host window.");
     } else if (data.kind === "relay-start") {
       this.relay.start(data.mimeType);
     } else if (data.kind === "control-state") {
@@ -754,7 +754,7 @@ class ViewerApp {
       await this.peer.addIceCandidate(data.candidate);
     } else if (data.kind === "bye") {
       this.closePeer();
-      this.setStatus("waiting-approval", "Host stopped sharing.");
+      this.setStatus("waiting-approval", "Host stopped sharing. Ask the host to share again. They approve you in the ViMirror host window that opens when sharing starts.");
     }
   }
 

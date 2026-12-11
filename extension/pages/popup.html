@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="../vendor/bootstrap.min.css">
 <link rel="stylesheet" href="../styles/app.css">
 </head>
-<body class="bg-body-tertiary p-3" style="width: 340px">
+<body class="bg-body-tertiary p-3 popup-body">
 <div class="card shadow-sm">
 <div class="card-body">
 <nav class="navbar p-0 mb-2">
@@ -16,7 +16,7 @@
     ViMirror
   </span>
 </nav>
-<p class="text-body-secondary small">Mirror this tab to another profile.</p>
+<p id="host-hint" class="text-body-secondary small">Mirror this tab to another profile. Sharing opens a ViMirror host window that stays open, so the room code and Approve button stay reachable.</p>
 
 <div class="mb-3">
   <span id="status-pill" class="badge text-bg-secondary" data-status="idle"><span id="status-text">Idle</span></span>
@@ -24,21 +24,22 @@
 
 <div id="room-box" class="text-center mb-3 d-none">
   <div class="text-body-secondary small text-uppercase">Room code</div>
-  <div id="room-code" class="fs-2 fw-bold font-monospace">----</div>
+  <div id="room-code" class="fs-2 fw-bold font-monospace user-select-all">----</div>
   <button id="copy-room" class="btn btn-outline-primary btn-sm" type="button"><i data-lucide="copy"></i> Copy code</button>
 </div>
 
-<div id="approval-box" class="alert alert-primary d-none" role="alert">
-  <div class="alert-heading h6">Viewer waiting</div>
-  <div id="approval-text" class="small mb-2"></div>
+<div id="approval-box" class="alert alert-warning border border-warning shadow-sm d-none" role="alert" tabindex="-1">
+  <div class="alert-heading h5 mb-1"><i data-lucide="bell-ring"></i> Approval needed</div>
+  <div id="approval-text" class="mb-3"></div>
   <div class="d-flex gap-2">
-    <button id="approve" class="btn btn-primary btn-sm flex-fill" type="button"><i data-lucide="check"></i> Approve</button>
-    <button id="reject" class="btn btn-outline-danger btn-sm flex-fill" type="button"><i data-lucide="x"></i> Reject</button>
+    <button id="approve" class="btn btn-success flex-fill py-2 fw-semibold" type="button"><i data-lucide="check"></i> Approve</button>
+    <button id="reject" class="btn btn-outline-danger flex-fill py-2 fw-semibold" type="button"><i data-lucide="x"></i> Reject</button>
   </div>
 </div>
 
 <div class="d-grid gap-2">
   <button id="share" class="btn btn-primary" type="button"><i data-lucide="monitor-up"></i> Share this tab</button>
+  <button id="open-host" class="btn btn-warning fw-semibold d-none" type="button"><i data-lucide="app-window"></i> Open host window</button>
   <button id="stop" class="btn btn-outline-danger d-none" type="button"><i data-lucide="square"></i> Stop sharing</button>
   <div class="form-check form-switch">
     <input id="control-toggle" class="form-check-input" type="checkbox" checked>
