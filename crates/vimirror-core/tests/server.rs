@@ -181,6 +181,9 @@ fn health_and_unknown_routes() {
     let health = http_get(server.address, "/health");
     assert!(health.starts_with("HTTP/1.1 200"), "health response: {health}");
     assert!(health.contains("\"service\":\"vimirror\""), "health response: {health}");
+    assert!(health.contains("\"instance\":\""), "health response: {health}");
+    assert!(health.contains("\"rooms\":0"), "health response: {health}");
+    assert!(health.contains("\"connections\":"), "health response: {health}");
 
     let missing = http_get(server.address, "/nope");
     assert!(missing.starts_with("HTTP/1.1 404"), "missing response: {missing}");
@@ -190,7 +193,10 @@ fn health_and_unknown_routes() {
 fn host_and_viewer_relay_signal_verbatim() {
     let server = TestServer::start();
     let mut host = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=host&name=PC", None).unwrap();
-    assert_eq!(host.recv_text(), "{\"type\":\"joined\",\"role\":\"host\",\"room\":\"ABCD-EFGH\"}");
+    assert!(
+        host.recv_text().contains("\"type\":\"joined\",\"role\":\"host\",\"room\":\"ABCD-EFGH\",\"instance\":\""),
+        "joined must confirm registration and server instance"
+    );
 
     let mut viewer = WsClient::connect(
         server.address,
@@ -198,7 +204,10 @@ fn host_and_viewer_relay_signal_verbatim() {
         Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop"),
     )
     .unwrap();
-    assert_eq!(viewer.recv_text(), "{\"type\":\"joined\",\"role\":\"viewer\",\"room\":\"ABCD-EFGH\"}");
+    assert!(
+        viewer.recv_text().contains("\"type\":\"joined\",\"role\":\"viewer\",\"room\":\"ABCD-EFGH\",\"instance\":\""),
+        "joined must confirm registration and server instance"
+    );
     assert_eq!(viewer.recv_text(), "{\"type\":\"peer-joined\",\"role\":\"host\",\"name\":\"PC\"}");
     assert_eq!(host.recv_text(), "{\"type\":\"peer-joined\",\"role\":\"viewer\",\"name\":\"Laptop\"}");
 
@@ -219,10 +228,13 @@ fn host_and_viewer_relay_signal_verbatim() {
 fn second_host_is_refused_room_full() {
     let server = TestServer::start();
     let mut host = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=host&name=PC", None).unwrap();
-    assert_eq!(host.recv_text(), "{\"type\":\"joined\",\"role\":\"host\",\"room\":\"ABCD-EFGH\"}");
+    assert!(
+        host.recv_text().contains("\"type\":\"joined\",\"role\":\"host\",\"room\":\"ABCD-EFGH\",\"instance\":\""),
+        "joined must confirm registration and server instance"
+    );
 
     let mut second = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=host&name=Other", None).unwrap();
-    assert_eq!(second.recv_text(), "{\"type\":\"error\",\"message\":\"room is full\"}");
+    assert_eq!(second.recv_text(), "{\"type\":\"error\",\"code\":\"room_full\",\"message\":\"room is full\"}");
     let (opcode, payload) = second.recv_frame();
     assert_eq!(opcode, 0x8);
     assert_eq!(payload, 1008u16.to_be_bytes());
@@ -248,7 +260,7 @@ fn host_leaving_deletes_room_and_closes_viewer() {
     assert!(server.handle.snapshot().rooms.is_empty(), "old room must be deleted immediately");
 
     let mut stale_viewer = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=viewer&name=Laptop", None).unwrap();
-    assert_eq!(stale_viewer.recv_text(), "{\"type\":\"error\",\"message\":\"room not found\"}");
+    assert_eq!(stale_viewer.recv_text(), "{\"type\":\"error\",\"code\":\"room_not_found\",\"message\":\"room not found\"}");
     assert!(server.handle.snapshot().rooms.is_empty(), "stale viewer must not recreate the old room");
 }
 
@@ -256,7 +268,7 @@ fn host_leaving_deletes_room_and_closes_viewer() {
 fn viewer_without_host_is_refused_and_creates_no_room() {
     let server = TestServer::start();
     let mut viewer = WsClient::connect(server.address, "/ws?room=WXYZ-2345&role=viewer&name=Laptop", None).unwrap();
-    assert_eq!(viewer.recv_text(), "{\"type\":\"error\",\"message\":\"room not found\"}");
+    assert_eq!(viewer.recv_text(), "{\"type\":\"error\",\"code\":\"room_not_found\",\"message\":\"room not found\"}");
     let (opcode, payload) = viewer.recv_frame();
     assert_eq!(opcode, 0x8);
     assert_eq!(payload, 1008u16.to_be_bytes());
@@ -307,7 +319,7 @@ fn oversized_message_is_rejected() {
 
     let payload = vec![b'x'; 64 * 1024 + 1];
     let _ = host.send_frame(true, 0x1, &payload);
-    assert_eq!(host.recv_text(), "{\"type\":\"error\",\"message\":\"message too large\"}");
+    assert_eq!(host.recv_text(), "{\"type\":\"error\",\"code\":\"message_too_large\",\"message\":\"message too large\"}");
     let (opcode, payload) = host.recv_frame();
     assert_eq!(opcode, 0x8);
     assert_eq!(payload, 1009u16.to_be_bytes());
@@ -319,7 +331,7 @@ fn signal_without_peer_reports_error() {
     let mut host = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=host&name=PC", None).unwrap();
     host.recv_text();
     host.send_text("{\"type\":\"signal\",\"data\":{\"kind\":\"offer\",\"sdp\":\"x\"}}");
-    assert_eq!(host.recv_text(), "{\"type\":\"error\",\"message\":\"peer is not connected\"}");
+    assert_eq!(host.recv_text(), "{\"type\":\"error\",\"code\":\"peer_not_connected\",\"message\":\"peer is not connected\"}");
     host.close();
 }
 
@@ -379,6 +391,50 @@ fn web_viewer_is_served_and_traversal_is_refused() {
     host.close();
     drop(server);
     let _ = std::fs::remove_dir_all(&web_dir);
+}
+
+#[test]
+fn registration_ping_confirms_room_and_instance() {
+    let server = TestServer::start();
+    let mut host = WsClient::connect(server.address, "/ws?room=ABCD-EFGH&role=host&name=PC", None).unwrap();
+    let joined = host.recv_text();
+    assert!(joined.contains(&server.handle.snapshot().instance_id), "joined: {joined}");
+
+    host.send_text("{\"type\":\"ping\"}");
+    let pong = host.recv_text();
+    assert!(pong.contains("\"type\":\"pong\""), "pong: {pong}");
+    assert!(pong.contains("\"registered\":true"), "pong: {pong}");
+    assert!(pong.contains(&server.handle.snapshot().instance_id), "pong: {pong}");
+    host.close();
+}
+
+#[test]
+fn server_restart_loses_room_until_host_reregisters_same_code() {
+    let first = TestServer::start();
+    let address = first.address;
+    let first_instance = first.handle.snapshot().instance_id;
+    let mut host = WsClient::connect(address, "/ws?room=F5CA-EX83&role=host&name=PC", None).unwrap();
+    assert!(host.recv_text().contains(&first_instance));
+    drop(host);
+    drop(first);
+
+    let mut config = Config::new(IpAddr::V4(Ipv4Addr::LOCALHOST), address.port());
+    config.web_dir = std::env::temp_dir();
+    let second = TestServer::start_with_config(config);
+    assert_ne!(second.handle.snapshot().instance_id, first_instance);
+
+    let mut viewer = WsClient::connect(address, "/ws?room=F5CA-EX83&role=viewer&name=Web", None).unwrap();
+    assert_eq!(viewer.recv_text(), "{\"type\":\"error\",\"code\":\"room_not_found\",\"message\":\"room not found\"}");
+    assert!(second.handle.snapshot().rooms.is_empty());
+
+    let mut host = WsClient::connect(address, "/ws?room=F5CA-EX83&role=host&name=PC", None).unwrap();
+    assert!(host.recv_text().contains(&second.handle.snapshot().instance_id));
+
+    let mut viewer = WsClient::connect(address, "/ws?room=F5CA-EX83&role=viewer&name=Web", None).unwrap();
+    assert!(viewer.recv_text().contains("\"type\":\"joined\""));
+    assert_eq!(second.handle.snapshot().rooms.len(), 1);
+    viewer.close();
+    host.close();
 }
 
 #[test]

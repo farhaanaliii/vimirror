@@ -152,6 +152,7 @@ pub struct RoomSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerSnapshot {
+    pub instance_id: String,
     pub address: SocketAddr,
     pub connections: usize,
     pub rooms: Vec<RoomSnapshot>,
@@ -159,6 +160,7 @@ pub struct ServerSnapshot {
 }
 
 struct ServerState {
+    instance_id: String,
     config: Config,
     rooms: Mutex<HashMap<String, Room>>,
     logs: Mutex<VecDeque<LogEntry>>,
@@ -191,6 +193,7 @@ impl Server {
     pub fn bind(config: Config) -> io::Result<Server> {
         let listener = TcpListener::bind((config.bind, config.port))?;
         let state = Arc::new(ServerState {
+            instance_id: new_instance_id(),
             config,
             rooms: Mutex::new(HashMap::new()),
             logs: Mutex::new(VecDeque::new()),
@@ -290,6 +293,7 @@ impl ServerHandle {
         drop(rooms);
 
         ServerSnapshot {
+            instance_id: self.state.instance_id.clone(),
             address: self.address,
             connections: self.state.connections.load(Ordering::SeqCst),
             rooms: room_snapshots,
@@ -385,7 +389,7 @@ fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
     let (path, query) = split_target(&request.target);
 
     match path {
-        "/health" => write_http_response(&stream, 200, "{\"status\":\"ok\",\"service\":\"vimirror\",\"version\":\"0.1.0\"}"),
+        "/health" => write_http_response(&stream, 200, &health_message(&state)),
         "/ws" => handle_websocket(&stream, &state, &request, query),
         "/" | "/viewer" => write_redirect(&stream, query),
         "/viewer/" => serve_web_file(&stream, &state.config.web_dir, "index.html"),
@@ -481,7 +485,7 @@ fn write_redirect(stream: &TcpStream, query: Option<&str>) {
 }
 
 fn write_http_error(stream: &TcpStream, status: u16, message: &str) {
-    write_http_response(stream, status, &error_message(message));
+    write_http_response(stream, status, &error_message_with_code(message, error_code(message)));
 }
 
 fn serve_web_file(stream: &TcpStream, web_dir: &Path, relative: &str) {
@@ -764,7 +768,7 @@ fn join_room(state: &ServerState, stream: &Arc<TcpStream>, join: &JoinRequest) -
     });
     room.empty_since = None;
 
-    send_outbound(&handle, Outbound::Text(joined_message(join.role, &join.room)));
+    send_outbound(&handle, Outbound::Text(joined_message(join.role, &join.room, &state.instance_id)));
 
     if let Some((existing_name, existing_handle)) = existing {
         send_outbound(&handle, Outbound::Text(peer_joined_message(join.role.other(), &existing_name)));
@@ -831,7 +835,7 @@ fn run_peer_session(stream: &Arc<TcpStream>, state: &Arc<ServerState>, join: Joi
         JoinOutcome::Refused(message) => {
             push_log(state, format!("{} {} refused in room {}: {message}", join.role.as_str(), join.name, join.room));
             let mut writer = &**stream;
-            let _ = ws::write_frame(&mut writer, ws::OPCODE_TEXT, error_message(message).as_bytes());
+            let _ = ws::write_frame(&mut writer, ws::OPCODE_TEXT, error_message_with_code(message, error_code(message)).as_bytes());
             let _ = ws::write_frame(&mut writer, ws::OPCODE_CLOSE, &1008u16.to_be_bytes());
             return;
         }
@@ -867,7 +871,7 @@ fn run_peer_session(stream: &Arc<TcpStream>, state: &Arc<ServerState>, join: Joi
         sender: sender.clone(),
         stream: Arc::clone(stream),
     };
-    read_peer_frames(read_stream, state, &join, &self_handle, &activity);
+    read_peer_frames(read_stream, state, &join, id, &self_handle, &activity);
     leave_room(state, &join.room, join.role, id);
     push_log(state, format!("{} {} left room {}", join.role.as_str(), join.name, join.room));
     drop(sender);
@@ -951,7 +955,7 @@ impl RateLimiter {
     }
 }
 
-fn read_peer_frames(stream: TcpStream, state: &ServerState, join: &JoinRequest, self_handle: &PeerHandle, activity: &AtomicU64) {
+fn read_peer_frames(stream: TcpStream, state: &ServerState, join: &JoinRequest, id: u64, self_handle: &PeerHandle, activity: &AtomicU64) {
     let mut reader = FrameReader::new(stream);
     let mut assembly: Option<(u8, Vec<u8>)> = None;
     let mut rate_limiter = RateLimiter::new(RATE_LIMIT_MESSAGES, RATE_LIMIT_WINDOW);
@@ -960,7 +964,7 @@ fn read_peer_frames(stream: TcpStream, state: &ServerState, join: &JoinRequest, 
         let frame = match reader.read_frame(MAX_BINARY_BYTES) {
             Ok(frame) => frame,
             Err(WsError::TooLarge) => {
-                send_outbound(self_handle, Outbound::Text(error_message("message too large")));
+                send_outbound(self_handle, Outbound::Text(error_message_with_code("message too large", "message_too_large")));
                 send_outbound(self_handle, Outbound::Close(1009));
                 return;
             }
@@ -974,18 +978,18 @@ fn read_peer_frames(stream: TcpStream, state: &ServerState, join: &JoinRequest, 
         activity.store(now_millis(), Ordering::SeqCst);
 
         if !rate_limiter.allow(Instant::now()) {
-            send_outbound(self_handle, Outbound::Text(error_message("rate limit exceeded")));
+            send_outbound(self_handle, Outbound::Text(error_message_with_code("rate limit exceeded", "rate_limit_exceeded")));
             send_outbound(self_handle, Outbound::Close(1008));
             return;
         }
 
-        if handle_frame(frame, state, join, self_handle, &mut assembly) {
+        if handle_frame(frame, state, join, id, self_handle, &mut assembly) {
             return;
         }
     }
 }
 
-fn handle_frame(frame: RawFrame, state: &ServerState, join: &JoinRequest, self_handle: &PeerHandle, assembly: &mut Option<(u8, Vec<u8>)>) -> bool {
+fn handle_frame(frame: RawFrame, state: &ServerState, join: &JoinRequest, id: u64, self_handle: &PeerHandle, assembly: &mut Option<(u8, Vec<u8>)>) -> bool {
     match frame.opcode {
         ws::OPCODE_PING => {
             send_outbound(self_handle, Outbound::Pong(frame.payload));
@@ -1003,7 +1007,7 @@ fn handle_frame(frame: RawFrame, state: &ServerState, join: &JoinRequest, self_h
             }
 
             if frame.fin {
-                handle_message(frame.opcode, frame.payload, state, join, self_handle)
+                handle_message(frame.opcode, frame.payload, state, join, id, self_handle)
             } else {
                 *assembly = Some((frame.opcode, frame.payload));
                 false
@@ -1021,13 +1025,13 @@ fn handle_frame(frame: RawFrame, state: &ServerState, join: &JoinRequest, self_h
             payload.extend_from_slice(&frame.payload);
 
             if payload.len() > MAX_BINARY_BYTES {
-                send_outbound(self_handle, Outbound::Text(error_message("message too large")));
+                send_outbound(self_handle, Outbound::Text(error_message_with_code("message too large", "message_too_large")));
                 send_outbound(self_handle, Outbound::Close(1009));
                 return true;
             }
 
             if frame.fin {
-                handle_message(opcode, payload, state, join, self_handle)
+                handle_message(opcode, payload, state, join, id, self_handle)
             } else {
                 *assembly = Some((opcode, payload));
                 false
@@ -1040,18 +1044,18 @@ fn handle_frame(frame: RawFrame, state: &ServerState, join: &JoinRequest, self_h
     }
 }
 
-fn handle_message(opcode: u8, payload: Vec<u8>, state: &ServerState, join: &JoinRequest, self_handle: &PeerHandle) -> bool {
+fn handle_message(opcode: u8, payload: Vec<u8>, state: &ServerState, join: &JoinRequest, id: u64, self_handle: &PeerHandle) -> bool {
     if opcode == ws::OPCODE_BINARY {
         match other_peer_handle(state, &join.room, join.role) {
             Some(peer_handle) => send_outbound(&peer_handle, Outbound::Binary(payload)),
-            None => send_outbound(self_handle, Outbound::Text(error_message("peer is not connected"))),
+            None => send_outbound(self_handle, Outbound::Text(error_message_with_code("peer is not connected", "peer_not_connected"))),
         }
 
         return false;
     }
 
     if payload.len() > state.config.max_message_bytes {
-        send_outbound(self_handle, Outbound::Text(error_message("message too large")));
+        send_outbound(self_handle, Outbound::Text(error_message_with_code("message too large", "message_too_large")));
         send_outbound(self_handle, Outbound::Close(1009));
         return true;
     }
@@ -1064,12 +1068,33 @@ fn handle_message(opcode: u8, payload: Vec<u8>, state: &ServerState, join: &Join
         }
     };
 
+    if is_ping_message(&text) {
+        if registration_is_current(state, join, id) {
+            send_outbound(self_handle, Outbound::Text(pong_message(join, &state.instance_id)));
+            return false;
+        }
+
+        send_outbound(self_handle, Outbound::Text(error_message_with_code("registration lost", "registration_lost")));
+        send_outbound(self_handle, Outbound::Close(1008));
+        return true;
+    }
+
     match other_peer_handle(state, &join.room, join.role) {
         Some(peer_handle) => send_outbound(&peer_handle, Outbound::Text(text)),
-        None => send_outbound(self_handle, Outbound::Text(error_message("peer is not connected"))),
+        None => send_outbound(self_handle, Outbound::Text(error_message_with_code("peer is not connected", "peer_not_connected"))),
     }
 
     false
+}
+
+fn registration_is_current(state: &ServerState, join: &JoinRequest, id: u64) -> bool {
+    let rooms = state.rooms.lock().unwrap();
+    rooms.get(&join.room).and_then(|room| room.slot(join.role).as_ref()).is_some_and(|peer| peer.id == id)
+}
+
+fn is_ping_message(text: &str) -> bool {
+    let compact: String = text.chars().filter(|character| !character.is_whitespace()).collect();
+    compact == "{\"type\":\"ping\"}" || (compact.starts_with("{\"type\":\"ping\",") && compact.ends_with('}'))
 }
 
 fn now_millis() -> u64 {
@@ -1099,8 +1124,39 @@ pub fn json_escape(value: &str) -> String {
     escaped
 }
 
-fn joined_message(role: Role, room: &str) -> String {
-    format!("{{\"type\":\"joined\",\"role\":\"{}\",\"room\":\"{}\"}}", role.as_str(), json_escape(room))
+fn new_instance_id() -> String {
+    static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+    let sequence = NEXT_INSTANCE.fetch_add(1, Ordering::SeqCst);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_nanos()).unwrap_or(0);
+    format!("{:x}-{}-{:x}", nanos, std::process::id(), sequence)
+}
+
+fn health_message(state: &ServerState) -> String {
+    let rooms = state.rooms.lock().unwrap().len();
+    format!(
+        "{{\"status\":\"ok\",\"service\":\"vimirror\",\"version\":\"0.1.0\",\"instance\":\"{}\",\"rooms\":{},\"connections\":{}}}",
+        json_escape(&state.instance_id),
+        rooms,
+        state.connections.load(Ordering::SeqCst)
+    )
+}
+
+fn joined_message(role: Role, room: &str, instance_id: &str) -> String {
+    format!(
+        "{{\"type\":\"joined\",\"role\":\"{}\",\"room\":\"{}\",\"instance\":\"{}\"}}",
+        role.as_str(),
+        json_escape(room),
+        json_escape(instance_id)
+    )
+}
+
+fn pong_message(join: &JoinRequest, instance_id: &str) -> String {
+    format!(
+        "{{\"type\":\"pong\",\"role\":\"{}\",\"room\":\"{}\",\"instance\":\"{}\",\"registered\":true}}",
+        join.role.as_str(),
+        json_escape(&join.room),
+        json_escape(instance_id)
+    )
 }
 
 fn peer_joined_message(role: Role, name: &str) -> String {
@@ -1115,8 +1171,21 @@ fn room_closed_message(room: &str) -> String {
     format!("{{\"type\":\"room-closed\",\"room\":\"{}\"}}", json_escape(room))
 }
 
-fn error_message(message: &str) -> String {
-    format!("{{\"type\":\"error\",\"message\":\"{}\"}}", json_escape(message))
+fn error_message_with_code(message: &str, code: &str) -> String {
+    format!("{{\"type\":\"error\",\"code\":\"{}\",\"message\":\"{}\"}}", json_escape(code), json_escape(message))
+}
+
+fn error_code(message: &str) -> &'static str {
+    match message {
+        "room not found" => "room_not_found",
+        "room is full" => "room_full",
+        "registration lost" => "registration_lost",
+        "peer is not connected" => "peer_not_connected",
+        "message too large" => "message_too_large",
+        "rate limit exceeded" => "rate_limit_exceeded",
+        "too many rooms" => "too_many_rooms",
+        _ => "server_error",
+    }
 }
 
 #[cfg(test)]
@@ -1149,9 +1218,13 @@ mod tests {
     #[test]
     fn json_messages_escape_names() {
         assert_eq!(peer_joined_message(Role::Viewer, "a\"b\\c"), "{\"type\":\"peer-joined\",\"role\":\"viewer\",\"name\":\"a\\\"b\\\\c\"}");
-        assert_eq!(joined_message(Role::Host, "ABCD-EFGH"), "{\"type\":\"joined\",\"role\":\"host\",\"room\":\"ABCD-EFGH\"}");
+        assert_eq!(
+            joined_message(Role::Host, "ABCD-EFGH", "instance-1"),
+            "{\"type\":\"joined\",\"role\":\"host\",\"room\":\"ABCD-EFGH\",\"instance\":\"instance-1\"}"
+        );
         assert_eq!(peer_left_message(Role::Host), "{\"type\":\"peer-left\",\"role\":\"host\"}");
-        assert_eq!(error_message("room is full"), "{\"type\":\"error\",\"message\":\"room is full\"}");
+        let full = error_message_with_code("room is full", error_code("room is full"));
+        assert_eq!(full, "{\"type\":\"error\",\"code\":\"room_full\",\"message\":\"room is full\"}");
     }
 
     #[test]

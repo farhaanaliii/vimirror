@@ -112,8 +112,9 @@ pub unsafe extern "C" fn vimirror_core_snapshot_json(server: *mut ViMirrorCoreSe
         .map(|entry| format!("{{\"elapsed_secs\":{},\"message\":\"{}\"}}", entry.elapsed_secs, json_escape(&entry.message)))
         .collect();
     let json = format!(
-        "{{\"running\":{},\"address\":\"{}\",\"connections\":{},\"rooms\":[{}],\"logs\":[{}]}}",
+        "{{\"running\":{},\"instance\":\"{}\",\"address\":\"{}\",\"connections\":{},\"rooms\":[{}],\"logs\":[{}]}}",
         running,
+        json_escape(&snapshot.instance_id),
         snapshot.address,
         snapshot.connections,
         rooms.join(","),
