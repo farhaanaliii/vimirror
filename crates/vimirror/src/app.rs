@@ -1,36 +1,17 @@
-use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::process::Command;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent, PathPromptOptions, Window};
-use serde::Deserialize;
+use vimirror::server::{Config, LogEntry, RoomSnapshot, Server, ServerHandle};
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct LogEntry {
-    pub elapsed_secs: u64,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct RoomSnapshot {
-    pub code: String,
-    pub host: Option<String>,
-    pub viewer: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct StatusResponse {
-    connections: usize,
-    rooms: Vec<RoomSnapshot>,
-    logs: Vec<LogEntry>,
-}
-
-pub struct ManagerApp {
+pub struct ViMirrorApp {
     pub bind: IpAddr,
     pub port: u16,
-    pub child: Option<Child>,
+    server: Option<ServerHandle>,
+    server_thread: Option<JoinHandle<std::io::Result<()>>>,
     pub connections: usize,
     pub rooms: Vec<RoomSnapshot>,
     pub logs: Vec<LogEntry>,
@@ -41,16 +22,16 @@ pub struct ManagerApp {
     pub press_seq: u64,
     pub pressed: Option<&'static str>,
     pub started_at: Option<Instant>,
-    status_token: String,
     focus: FocusHandle,
 }
 
-impl ManagerApp {
+impl ViMirrorApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut app = ManagerApp {
+        let mut app = ViMirrorApp {
             bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
             port: 8788,
-            child: None,
+            server: None,
+            server_thread: None,
             connections: 0,
             rooms: Vec::new(),
             logs: Vec::new(),
@@ -61,7 +42,6 @@ impl ManagerApp {
             press_seq: 0,
             pressed: None,
             started_at: None,
-            status_token: make_token(),
             focus: cx.focus_handle(),
         };
         app.start();
@@ -75,7 +55,7 @@ impl ManagerApp {
     }
 
     pub fn is_running(&self) -> bool {
-        self.child.is_some()
+        self.server.is_some()
     }
 
     pub fn server_url(&self) -> String {
@@ -105,103 +85,69 @@ impl ManagerApp {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if let Some(child) = &mut self.child {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    self.child = None;
-                    self.started_at = None;
-                    self.connections = 0;
-                    self.rooms = Vec::new();
-                    self.error = Some(format!("Server exited ({status}). Check the port, then press Start."));
-                }
-                Ok(None) => self.poll_status(),
-                Err(error) => {
-                    self.error = Some(format!("Could not check the server process - {error}"));
-                }
+        if self.server_thread.as_ref().is_some_and(|thread| thread.is_finished()) {
+            self.server = None;
+            self.started_at = None;
+            self.connections = 0;
+            self.rooms = Vec::new();
+            self.error = Some("ViMirror server stopped. Check the port, then press Start.".to_string());
+
+            if let Some(thread) = self.server_thread.take() {
+                let _ = thread.join();
             }
+        } else if let Some(server) = &self.server {
+            let snapshot = server.snapshot();
+            self.connections = snapshot.connections;
+            self.rooms = snapshot.rooms;
+            self.logs = snapshot.logs;
         }
 
         cx.notify();
     }
 
-    fn poll_status(&mut self) {
-        let host = if self.bind.is_unspecified() { IpAddr::V4(Ipv4Addr::LOCALHOST) } else { self.bind };
-        let mut stream = match TcpStream::connect_timeout(&std::net::SocketAddr::new(host, self.port), Duration::from_millis(300)) {
-            Ok(stream) => stream,
-            Err(_) => return,
-        };
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
-        let request = format!(
-            "GET /status HTTP/1.1\r\nHost: {host}:{}\r\nX-ViMirror-Token: {}\r\nConnection: close\r\n\r\n",
-            self.port, self.status_token
-        );
-
-        if stream.write_all(request.as_bytes()).is_err() {
-            return;
-        }
-
-        let mut response = String::new();
-
-        if stream.read_to_string(&mut response).is_err() {
-            return;
-        }
-
-        let Some((_, body)) = response.split_once("\r\n\r\n") else {
-            return;
-        };
-
-        if let Ok(status) = serde_json::from_str::<StatusResponse>(body) {
-            self.connections = status.connections;
-            self.rooms = status.rooms;
-            self.logs = status.logs;
-        }
-    }
-
     pub fn start(&mut self) {
-        if self.child.is_some() {
+        if self.server.is_some() {
             return;
         }
 
-        let server_bin = match find_server_binary() {
-            Some(path) => path,
-            None => {
-                self.error = Some("vimirror-server binary not found beside the manager.".to_string());
+        let mut config = Config::new(self.bind, self.port);
+        config.web_dir = find_web_dir();
+        let server = match Server::bind(config) {
+            Ok(server) => server,
+            Err(error) => {
+                self.error = Some(format!("Could not start ViMirror on {}:{} - {error}", self.bind, self.port));
                 return;
             }
         };
-        let child = Command::new(&server_bin)
-            .arg("--headless")
-            .arg("--bind")
-            .arg(self.bind.to_string())
-            .arg("--port")
-            .arg(self.port.to_string())
-            .arg("--web-dir")
-            .arg(find_web_dir())
-            .arg("--status-token")
-            .arg(&self.status_token)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let handle = match server.handle() {
+            Ok(handle) => handle,
+            Err(error) => {
+                self.error = Some(format!("Could not start ViMirror - {error}"));
+                return;
+            }
+        };
+        let thread = std::thread::Builder::new().name("vimirror-server".to_string()).spawn(move || server.run());
 
-        match child {
-            Ok(child) => {
-                self.child = Some(child);
+        match thread {
+            Ok(thread) => {
+                self.server = Some(handle);
+                self.server_thread = Some(thread);
                 self.started_at = Some(Instant::now());
                 self.error = None;
                 self.notice = None;
                 self.copied = false;
             }
-            Err(error) => {
-                self.error = Some(format!("Could not start the server - {error}"));
-            }
+            Err(error) => self.error = Some(format!("Could not start ViMirror - {error}")),
         }
     }
 
     pub fn stop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(server) = self.server.take() {
+            server.shutdown();
+        }
+
+        if let Some(thread) = self.server_thread.take() {
+            let _ = thread.join();
         }
 
         self.connections = 0;
@@ -319,15 +265,10 @@ impl ManagerApp {
     }
 }
 
-impl Drop for ManagerApp {
+impl Drop for ViMirrorApp {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-fn make_token() -> String {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_nanos()).unwrap_or(0);
-    format!("{:x}-{:x}", std::process::id(), nanos)
 }
 
 fn exe_dir() -> PathBuf {
@@ -339,11 +280,6 @@ fn exe_dir() -> PathBuf {
 
 fn first_existing(candidates: Vec<PathBuf>) -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.exists())
-}
-
-fn find_server_binary() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "vimirror-server.exe" } else { "vimirror-server" };
-    first_existing(vec![exe_dir().join(name), PathBuf::from("target/release").join(name), PathBuf::from("target/debug").join(name)])
 }
 
 fn find_web_dir() -> PathBuf {

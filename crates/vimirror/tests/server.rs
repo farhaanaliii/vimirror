@@ -5,11 +5,12 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use vimirror_server::{Config, Server};
+use vimirror::server::{Config, Server, ServerHandle};
 
 struct TestServer {
     address: SocketAddr,
     shutdown: Arc<AtomicBool>,
+    handle: ServerHandle,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -22,6 +23,7 @@ impl TestServer {
         let server = Server::bind(config).unwrap();
         let address = server.local_addr().unwrap();
         let shutdown = server.shutdown_handle();
+        let handle = server.handle().unwrap();
         let thread = std::thread::spawn(move || {
             server.run().unwrap();
         });
@@ -29,6 +31,7 @@ impl TestServer {
         TestServer {
             address,
             shutdown,
+            handle,
             thread: Some(thread),
         }
     }
@@ -342,21 +345,9 @@ fn web_viewer_is_served_and_traversal_is_refused() {
 }
 
 #[test]
-fn status_needs_the_manager_token() {
-    let mut config = Config::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
-    config.status_token = Some("test-token".to_string());
-    let server = TestServer::start_with_config(config);
-
-    let anonymous = http_get(server.address, "/status");
-    assert!(anonymous.starts_with("HTTP/1.1 404"), "anonymous response: {anonymous}");
-
-    let mut stream = TcpStream::connect(server.address).unwrap();
-    stream
-        .write_all(format!("GET /status HTTP/1.1\r\nHost: {}\r\nX-ViMirror-Token: test-token\r\nConnection: close\r\n\r\n", server.address).as_bytes())
-        .unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
-    assert!(response.starts_with("HTTP/1.1 200"), "status response: {response}");
-    assert!(response.contains("\"connections\""), "status response: {response}");
-    assert!(response.contains("\"rooms\""), "status response: {response}");
+fn status_is_internal_to_the_gui() {
+    let server = TestServer::start();
+    let response = http_get(server.address, "/status");
+    assert!(response.starts_with("HTTP/1.1 404"), "status response: {response}");
+    assert_eq!(server.handle.snapshot().address, server.address);
 }

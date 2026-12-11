@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use gpui::{div, prelude::*, px, svg, Animation, AnimationExt, Context, FontWeight, SharedString, Window, WindowControlArea};
 
-use crate::app::{format_elapsed, ManagerApp};
+use crate::app::{format_elapsed, ViMirrorApp};
 use crate::theme;
 
-impl ManagerApp {
+impl ViMirrorApp {
     fn backdrop(&self) -> impl IntoElement {
         div()
             .absolute()
@@ -40,7 +40,7 @@ impl ManagerApp {
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(theme::ink()).child("ViMirror Manager"))
+                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(theme::ink()).child("ViMirror"))
                     .child(div().text_xs().text_color(theme::muted()).child("by ftoolz.org")),
             )
     }
@@ -541,7 +541,7 @@ enum ControlKind {
     Glass,
 }
 
-impl Render for ManagerApp {
+impl Render for ViMirrorApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle().is_focused(window);
         let border = if focused { theme::accent() } else { theme::border() };

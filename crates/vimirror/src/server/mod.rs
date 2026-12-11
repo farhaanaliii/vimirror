@@ -28,50 +28,6 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITER_TICK: Duration = Duration::from_secs(15);
 const IDLE_TIMEOUT_MS: u64 = 90_000;
 
-pub const USAGE: &str = "\
-ViMirror Server - ViMirror WebRTC signaling server
-
-Usage: vimirror-server [--bind <address>] [--port <port>]
-
-Runs the signaling server and serves the web viewer at /viewer.
-Normally started and managed by the ViMirror Manager app.
-
-Options:
-  --bind <address>  Address to bind (default: 127.0.0.1)
-  --port <port>     Port to bind (default: 8788)
-  --headless        Accepted for compatibility, the server has no window
-  --web-dir <path>  Web viewer folder to serve at /viewer (default: web)
-  --status-token <token>
-                    Enable token protected /status for the manager app
-  -h, --help        Show this help
-  -V, --version     Show version
-
-Endpoints:
-  GET /viewer
-  GET /health
-  GET /ws?room=XXXX-XXXX&role=host|viewer&name=<name>
-";
-
-static CTRL_C_REQUESTED: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn handle_ctrl_c(_signal: i32) {
-    CTRL_C_REQUESTED.store(true, Ordering::SeqCst);
-}
-
-extern "C" {
-    fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-}
-
-pub fn install_ctrl_c_handler() {
-    unsafe {
-        let _ = signal(2, handle_ctrl_c);
-    }
-}
-
-pub fn ctrl_c_requested() -> bool {
-    CTRL_C_REQUESTED.load(Ordering::SeqCst)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub bind: IpAddr,
@@ -81,7 +37,6 @@ pub struct Config {
     pub max_connections: usize,
     pub max_rooms: usize,
     pub web_dir: PathBuf,
-    pub status_token: Option<String>,
 }
 
 impl Config {
@@ -94,74 +49,8 @@ impl Config {
             max_connections: MAX_CONNECTIONS,
             max_rooms: MAX_ROOMS,
             web_dir: PathBuf::from("web"),
-            status_token: None,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CliAction {
-    Run { config: Config, headless: bool },
-    Help,
-    Version,
-}
-
-pub fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<CliAction, String> {
-    let mut config = Config::new(DEFAULT_BIND, DEFAULT_PORT);
-    let mut headless = false;
-    let mut args = args.peekable();
-
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(CliAction::Help),
-            "-V" | "--version" => return Ok(CliAction::Version),
-            "--headless" => headless = true,
-            "--web-dir" => {
-                config.web_dir = PathBuf::from(next_value(&mut args, "--web-dir")?);
-            }
-            "--status-token" => {
-                config.status_token = Some(next_value(&mut args, "--status-token")?);
-            }
-            "--bind" => {
-                let value = next_value(&mut args, "--bind")?;
-                config.bind = parse_bind(&value)?;
-            }
-            "--port" => {
-                let value = next_value(&mut args, "--port")?;
-                config.port = parse_port(&value)?;
-            }
-            _ => {
-                if let Some(value) = arg.strip_prefix("--bind=") {
-                    config.bind = parse_bind(value)?;
-                } else if let Some(value) = arg.strip_prefix("--port=") {
-                    config.port = parse_port(value)?;
-                } else if let Some(value) = arg.strip_prefix("--web-dir=") {
-                    config.web_dir = PathBuf::from(value);
-                } else if let Some(value) = arg.strip_prefix("--status-token=") {
-                    config.status_token = Some(value.to_string());
-                } else {
-                    return Err(format!("unknown argument: {arg}"));
-                }
-            }
-        }
-    }
-
-    Ok(CliAction::Run { config, headless })
-}
-
-fn next_value<I: Iterator<Item = String>>(args: &mut std::iter::Peekable<I>, flag: &str) -> Result<String, String> {
-    match args.next() {
-        Some(value) => Ok(value),
-        None => Err(format!("{flag} needs a value")),
-    }
-}
-
-fn parse_bind(value: &str) -> Result<IpAddr, String> {
-    value.parse::<IpAddr>().map_err(|_| format!("invalid bind address: {value}"))
-}
-
-fn parse_port(value: &str) -> Result<u16, String> {
-    value.parse::<u16>().map_err(|_| format!("invalid port: {value}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,7 +170,6 @@ struct ServerState {
 const MAX_LOG_ENTRIES: usize = 200;
 
 fn push_log(state: &ServerState, message: String) {
-    eprintln!("[vimirror-server] {message}");
     let mut logs = state.logs.lock().unwrap();
     logs.push_back(LogEntry {
         elapsed_secs: state.created_at.elapsed().as_secs(),
@@ -340,7 +228,7 @@ impl Server {
         let mut last_sweep = Instant::now();
 
         loop {
-            if self.shutdown.load(Ordering::SeqCst) || ctrl_c_requested() {
+            if self.shutdown.load(Ordering::SeqCst) {
                 close_all_peers(&self.state);
                 push_log(&self.state, "stopped".to_string());
                 return Ok(());
@@ -498,7 +386,6 @@ fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
 
     match path {
         "/health" => write_http_response(&stream, 200, "{\"status\":\"ok\"}"),
-        "/status" => handle_status(&stream, &state, &request),
         "/ws" => handle_websocket(&stream, &state, &request, query),
         "/" | "/viewer" => write_redirect(&stream, query),
         "/viewer/" => serve_web_file(&stream, &state.config.web_dir, "index.html"),
@@ -597,54 +484,6 @@ fn write_http_error(stream: &TcpStream, status: u16, message: &str) {
     write_http_response(stream, status, &error_message(message));
 }
 
-fn handle_status(stream: &TcpStream, state: &Arc<ServerState>, request: &Request) {
-    let authorized = match (&state.config.status_token, request.header("X-ViMirror-Token")) {
-        (Some(expected), Some(actual)) => expected == actual,
-        _ => false,
-    };
-
-    if !authorized {
-        write_http_error(stream, 404, "not found");
-        return;
-    }
-
-    let rooms = state.rooms.lock().unwrap();
-    let mut room_json: Vec<String> = rooms
-        .iter()
-        .map(|(code, room)| {
-            format!(
-                "{{\"code\":\"{}\",\"host\":{},\"viewer\":{}}}",
-                json_escape(code),
-                json_name(room.host.as_ref().map(|peer| peer.name.as_str())),
-                json_name(room.viewer.as_ref().map(|peer| peer.name.as_str()))
-            )
-        })
-        .collect();
-    room_json.sort();
-    drop(rooms);
-    let logs: Vec<String> = state
-        .logs
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|entry| format!("{{\"elapsed_secs\":{},\"message\":\"{}\"}}", entry.elapsed_secs, json_escape(&entry.message)))
-        .collect();
-    let body = format!(
-        "{{\"connections\":{},\"rooms\":[{}],\"logs\":[{}]}}",
-        state.connections.load(Ordering::SeqCst),
-        room_json.join(","),
-        logs.join(",")
-    );
-    write_http_response(stream, 200, &body);
-}
-
-fn json_name(name: Option<&str>) -> String {
-    match name {
-        Some(name) => format!("\"{}\"", json_escape(name)),
-        None => "null".to_string(),
-    }
-}
-
 fn serve_web_file(stream: &TcpStream, web_dir: &Path, relative: &str) {
     let decoded = match percent_decode(relative) {
         Some(decoded) => decoded,
@@ -664,7 +503,7 @@ fn serve_web_file(stream: &TcpStream, web_dir: &Path, relative: &str) {
     let root = match web_dir.canonicalize() {
         Ok(root) => root,
         Err(_) => {
-            write_http_error(stream, 404, "web viewer is not installed beside the server");
+            write_http_error(stream, 404, "web viewer files are not installed beside ViMirror");
             return;
         }
     };
@@ -1268,38 +1107,6 @@ fn error_message(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parses_default_and_explicit_args() {
-        let action = parse_args(Vec::new().into_iter()).unwrap();
-        assert_eq!(
-            action,
-            CliAction::Run {
-                config: Config::new(DEFAULT_BIND, DEFAULT_PORT),
-                headless: false
-            }
-        );
-
-        let args = vec!["--bind".to_string(), "0.0.0.0".to_string(), "--port=9000".to_string()];
-        match parse_args(args.into_iter()).unwrap() {
-            CliAction::Run { config, headless } => {
-                assert!(!headless);
-                assert_eq!(config.bind, IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)));
-                assert_eq!(config.port, 9000);
-            }
-            _ => panic!("expected run action"),
-        }
-    }
-
-    #[test]
-    fn rejects_unknown_and_invalid_args() {
-        assert!(parse_args(vec!["--nope".to_string()].into_iter()).is_err());
-        assert!(parse_args(vec!["--port".to_string(), "abc".to_string()].into_iter()).is_err());
-        assert!(parse_args(vec!["--bind".to_string()].into_iter()).is_err());
-        assert_eq!(parse_args(vec!["--help".to_string()].into_iter()).unwrap(), CliAction::Help);
-        assert_eq!(parse_args(vec!["--version".to_string()].into_iter()).unwrap(), CliAction::Version);
-        assert!(matches!(parse_args(vec!["--headless".to_string()].into_iter()).unwrap(), CliAction::Run { headless: true, .. }));
-    }
 
     #[test]
     fn origin_rules_allow_extension_and_no_origin_only() {

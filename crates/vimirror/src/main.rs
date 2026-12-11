@@ -23,7 +23,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("ViMirror Manager by ftoolz.org".into()),
+                title: Some("ViMirror by ftoolz.org".into()),
                 appears_transparent: true,
                 traffic_light_position: None,
             }),
@@ -35,7 +35,7 @@ fn main() {
         };
 
         cx.open_window(options, |window, cx| {
-            let app = cx.new(app::ManagerApp::new);
+            let app = cx.new(app::ViMirrorApp::new);
             app.read(cx).focus_handle().focus(window);
 
             app
