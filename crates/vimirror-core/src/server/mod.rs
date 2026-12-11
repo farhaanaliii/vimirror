@@ -871,9 +871,9 @@ fn run_peer_session(stream: &Arc<TcpStream>, state: &Arc<ServerState>, join: Joi
         sender: sender.clone(),
         stream: Arc::clone(stream),
     };
-    read_peer_frames(read_stream, state, &join, id, &self_handle, &activity);
+    let leave_reason = read_peer_frames(read_stream, state, &join, id, &self_handle, &activity);
     leave_room(state, &join.room, join.role, id);
-    push_log(state, format!("{} {} left room {}", join.role.as_str(), join.name, join.room));
+    push_log(state, format!("{} {} left room {} ({leave_reason})", join.role.as_str(), join.name, join.room));
     drop(sender);
     let _ = writer_thread.join();
 }
@@ -955,7 +955,7 @@ impl RateLimiter {
     }
 }
 
-fn read_peer_frames(stream: TcpStream, state: &ServerState, join: &JoinRequest, id: u64, self_handle: &PeerHandle, activity: &AtomicU64) {
+fn read_peer_frames(stream: TcpStream, state: &ServerState, join: &JoinRequest, id: u64, self_handle: &PeerHandle, activity: &AtomicU64) -> String {
     let mut reader = FrameReader::new(stream);
     let mut assembly: Option<(u8, Vec<u8>)> = None;
     let mut rate_limiter = RateLimiter::new(RATE_LIMIT_MESSAGES, RATE_LIMIT_WINDOW);
@@ -966,13 +966,14 @@ fn read_peer_frames(stream: TcpStream, state: &ServerState, join: &JoinRequest, 
             Err(WsError::TooLarge) => {
                 send_outbound(self_handle, Outbound::Text(error_message_with_code("message too large", "message_too_large")));
                 send_outbound(self_handle, Outbound::Close(1009));
-                return;
+                return "frame too large".to_string();
             }
-            Err(WsError::Protocol(_)) => {
+            Err(WsError::Protocol(message)) => {
                 send_outbound(self_handle, Outbound::Close(1002));
-                return;
+                return format!("protocol error: {message}");
             }
-            Err(WsError::Eof) | Err(WsError::Io(_)) => return,
+            Err(WsError::Eof) => return "connection closed".to_string(),
+            Err(WsError::Io(error)) => return format!("read failed: {error}"),
         };
 
         activity.store(now_millis(), Ordering::SeqCst);
@@ -980,37 +981,38 @@ fn read_peer_frames(stream: TcpStream, state: &ServerState, join: &JoinRequest, 
         if !rate_limiter.allow(Instant::now()) {
             send_outbound(self_handle, Outbound::Text(error_message_with_code("rate limit exceeded", "rate_limit_exceeded")));
             send_outbound(self_handle, Outbound::Close(1008));
-            return;
+            return "rate limit exceeded".to_string();
         }
 
-        if handle_frame(frame, state, join, id, self_handle, &mut assembly) {
-            return;
+        if let Some(reason) = handle_frame(frame, state, join, id, self_handle, &mut assembly) {
+            return reason;
         }
     }
 }
 
-fn handle_frame(frame: RawFrame, state: &ServerState, join: &JoinRequest, id: u64, self_handle: &PeerHandle, assembly: &mut Option<(u8, Vec<u8>)>) -> bool {
+fn handle_frame(frame: RawFrame, state: &ServerState, join: &JoinRequest, id: u64, self_handle: &PeerHandle, assembly: &mut Option<(u8, Vec<u8>)>) -> Option<String> {
     match frame.opcode {
         ws::OPCODE_PING => {
             send_outbound(self_handle, Outbound::Pong(frame.payload));
-            false
+            None
         }
-        ws::OPCODE_PONG => false,
+        ws::OPCODE_PONG => None,
         ws::OPCODE_CLOSE => {
+            let code = close_frame_code(&frame.payload);
             send_outbound(self_handle, Outbound::Close(1000));
-            true
+            Some(format!("close frame {code}"))
         }
         ws::OPCODE_TEXT | ws::OPCODE_BINARY => {
             if assembly.is_some() {
                 send_outbound(self_handle, Outbound::Close(1002));
-                return true;
+                return Some("new message during fragmented message".to_string());
             }
 
             if frame.fin {
                 handle_message(frame.opcode, frame.payload, state, join, id, self_handle)
             } else {
                 *assembly = Some((frame.opcode, frame.payload));
-                false
+                None
             }
         }
         ws::OPCODE_CONTINUATION => {
@@ -1018,7 +1020,7 @@ fn handle_frame(frame: RawFrame, state: &ServerState, join: &JoinRequest, id: u6
                 Some(assembly) => assembly,
                 None => {
                     send_outbound(self_handle, Outbound::Close(1002));
-                    return true;
+                    return Some("continuation without a fragmented message".to_string());
                 }
             };
 
@@ -1027,56 +1029,63 @@ fn handle_frame(frame: RawFrame, state: &ServerState, join: &JoinRequest, id: u6
             if payload.len() > MAX_BINARY_BYTES {
                 send_outbound(self_handle, Outbound::Text(error_message_with_code("message too large", "message_too_large")));
                 send_outbound(self_handle, Outbound::Close(1009));
-                return true;
+                return Some("message too large".to_string());
             }
 
             if frame.fin {
                 handle_message(opcode, payload, state, join, id, self_handle)
             } else {
                 *assembly = Some((opcode, payload));
-                false
+                None
             }
         }
         _ => {
             send_outbound(self_handle, Outbound::Close(1002));
-            true
+            Some("unknown opcode".to_string())
         }
     }
 }
 
-fn handle_message(opcode: u8, payload: Vec<u8>, state: &ServerState, join: &JoinRequest, id: u64, self_handle: &PeerHandle) -> bool {
+fn close_frame_code(payload: &[u8]) -> u16 {
+    match payload {
+        [high, low, ..] => u16::from_be_bytes([*high, *low]),
+        _ => 1005,
+    }
+}
+
+fn handle_message(opcode: u8, payload: Vec<u8>, state: &ServerState, join: &JoinRequest, id: u64, self_handle: &PeerHandle) -> Option<String> {
     if opcode == ws::OPCODE_BINARY {
         match other_peer_handle(state, &join.room, join.role) {
             Some(peer_handle) => send_outbound(&peer_handle, Outbound::Binary(payload)),
             None => send_outbound(self_handle, Outbound::Text(error_message_with_code("peer is not connected", "peer_not_connected"))),
         }
 
-        return false;
+        return None;
     }
 
     if payload.len() > state.config.max_message_bytes {
         send_outbound(self_handle, Outbound::Text(error_message_with_code("message too large", "message_too_large")));
         send_outbound(self_handle, Outbound::Close(1009));
-        return true;
+        return Some("message too large".to_string());
     }
 
     let text = match String::from_utf8(payload) {
         Ok(text) => text,
         Err(_) => {
             send_outbound(self_handle, Outbound::Close(1007));
-            return true;
+            return Some("message is not utf-8".to_string());
         }
     };
 
     if is_ping_message(&text) {
         if registration_is_current(state, join, id) {
             send_outbound(self_handle, Outbound::Text(pong_message(join, &state.instance_id)));
-            return false;
+            return None;
         }
 
         send_outbound(self_handle, Outbound::Text(error_message_with_code("registration lost", "registration_lost")));
         send_outbound(self_handle, Outbound::Close(1008));
-        return true;
+        return Some("registration lost".to_string());
     }
 
     match other_peer_handle(state, &join.room, join.role) {
@@ -1084,7 +1093,7 @@ fn handle_message(opcode: u8, payload: Vec<u8>, state: &ServerState, join: &Join
         None => send_outbound(self_handle, Outbound::Text(error_message_with_code("peer is not connected", "peer_not_connected"))),
     }
 
-    false
+    None
 }
 
 fn registration_is_current(state: &ServerState, join: &JoinRequest, id: u64) -> bool {
