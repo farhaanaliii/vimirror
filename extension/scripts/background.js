@@ -1,12 +1,14 @@
 import { DEFAULT_SETTINGS, loadSession, loadSettings } from "./common.js";
-import { APPROVAL_NOTIFICATION_ID, approvalNotification, approvalTransition, badgeForStatus, clipboardText, hostWindowPath, notificationButtonDecision, validateServerUrl } from "./core.js";
+import { APPROVAL_NOTIFICATION_ID, approvalNotification, approvalTransition, badgeForStatus, clipboardText, hostWatchdogAction, hostWindowPath, notificationButtonDecision, validateServerUrl } from "./core.js";
 import { checkViMirrorServer, mouseButtonName, mouseButtonsMask, virtualKeyCode } from "./protocol.js";
 
 let session = { role: "idle", status: "idle" };
 let debuggerAttached = false;
 let viewport = { width: 1280, height: 720 };
 let hostWindowOpening = null;
+let hostRestarting = null;
 let sessionQueue = Promise.resolve();
+const HOST_WATCHDOG_ALARM = "vimirror-host-watchdog";
 const sessionReady = loadSession().then(loaded => session = loaded);
 
 function setSession(next) {
@@ -113,7 +115,7 @@ async function ensureOffscreen() {
     return;
   }
 
-  await chrome.offscreen.createDocument({ url: "pages/offscreen.html", reasons: ["USER_MEDIA"], justification: "Capture the shared tab and run the WebRTC host session." });
+  await chrome.offscreen.createDocument({ url: "pages/offscreen.html", reasons: ["USER_MEDIA", "DISPLAY_MEDIA"], justification: "Capture the shared tab and run the WebRTC host session." });
 }
 
 async function closeOffscreen() {
@@ -177,6 +179,68 @@ async function detachDebugger(tabId) {
   }
 }
 
+async function launchHost(tabId, room, settings, extraSession) {
+  if (!validateServerUrl(settings.serverUrl)) {
+    throw new Error(`Server URL is invalid: ${settings.serverUrl}. Copy the exact ws:// address shown in the ViMirror app.`);
+  }
+
+  await checkViMirrorServer(settings.serverUrl);
+  const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+
+  await measureViewport(tabId);
+  await ensureOffscreen();
+  await setSession({ role: "host", status: "connecting", room, tabId, peerName: "", registered: false, serverInstance: "", error: "", controlEnabled: settings.controlEnabled, quality: settings.quality, startedAt: Date.now(), ...extraSession });
+  await showOverlay(tabId, settings.controlEnabled);
+  const response = await chrome.runtime.sendMessage({ type: "offscreen-start-host", streamId, room, settings, viewport });
+
+  if (!response.ok) {
+    throw new Error(response.error);
+  }
+
+  await chrome.alarms.create(HOST_WATCHDOG_ALARM, { periodInMinutes: 0.5 });
+
+  return session;
+}
+
+async function restartHostSameRoom(reason) {
+  if (hostRestarting) {
+    return hostRestarting;
+  }
+
+  hostRestarting = (async () => {
+    const { room, tabId } = session;
+    await logEvent(`Host watchdog restarting room ${room}: ${reason}`);
+
+    try {
+      await chrome.tabs.get(tabId);
+    } catch {
+      await setSession({ status: "error", registered: false, error: `Room ${room} is not registered because the shared tab is gone. Share a tab again.` });
+      return session;
+    }
+
+    const settings = await loadSettings();
+    settings.controlEnabled = session.controlEnabled !== false;
+    settings.quality = session.quality ? session.quality : settings.quality;
+
+    try {
+      await closeOffscreen();
+      await launchHost(tabId, room, settings, { lastWatchdogRestartAt: Date.now() });
+      await logEvent(`Host watchdog re-registered room ${room}`);
+    } catch (error) {
+      await setSession({ role: "host", status: "error", room, tabId, registered: false, lastWatchdogRestartAt: Date.now(), error: `Room ${room} is not registered: ${error.message ? error.message : error}. ViMirror will keep retrying while sharing stays on.` });
+      await logEvent(`Host watchdog restart failed for room ${room}: ${error.message ? error.message : error}`);
+    }
+
+    return session;
+  })();
+
+  try {
+    return await hostRestarting;
+  } finally {
+    hostRestarting = null;
+  }
+}
+
 async function verifyHostSession() {
   session = await loadSession();
 
@@ -185,10 +249,11 @@ async function verifyHostSession() {
   }
 
   const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+  const action = hostWatchdogAction(session, Date.now(), contexts.length);
 
-  if (contexts.length === 0) {
-    await setSession({ status: "error", registered: false, error: `Room ${session.room} is not registered because the ViMirror host process stopped. Stop sharing and share again.` });
-    await logEvent(`Stale host session cleared for room ${session.room}: host process was not running`);
+  if (action === "restart") {
+    const reason = contexts.length === 0 ? "host process was not running" : `no host heartbeat since status ${session.status}`;
+    return restartHostSameRoom(reason);
   }
 
   return session;
@@ -201,22 +266,11 @@ async function startHost(tabId, room) {
 
   const settings = await loadSettings();
 
-  if (!validateServerUrl(settings.serverUrl)) {
-    throw new Error(`Server URL is invalid: ${settings.serverUrl}. Copy the exact ws:// address shown in the ViMirror app.`);
-  }
-
-  await checkViMirrorServer(settings.serverUrl);
-  const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
-
-  await measureViewport(tabId);
-  await ensureOffscreen();
-  await setSession({ role: "host", status: "connecting", room, tabId, peerName: "", registered: false, serverInstance: "", error: "", controlEnabled: settings.controlEnabled, quality: settings.quality, startedAt: Date.now() });
-  await showOverlay(tabId, settings.controlEnabled);
-  const response = await chrome.runtime.sendMessage({ type: "offscreen-start-host", streamId, room, settings, viewport });
-
-  if (!response.ok) {
+  try {
+    await launchHost(tabId, room, settings, { lastWatchdogRestartAt: 0 });
+  } catch (error) {
     await stopHost("start failed");
-    throw new Error(response.error);
+    throw error;
   }
 
   await logEvent(`Sharing started, room ${room}`);
@@ -226,6 +280,7 @@ async function startHost(tabId, room) {
 
 async function stopHost(reason) {
   const tabId = session.tabId;
+  await chrome.alarms.clear(HOST_WATCHDOG_ALARM);
 
   try {
     await chrome.runtime.sendMessage({ type: "offscreen-stop-host", reason });
@@ -442,6 +497,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   run().then(sendResponse).catch(error => sendResponse({ ok: false, error: String(error.message ? error.message : error) }));
   return true;
+});
+
+chrome.alarms.onAlarm.addListener(async alarm => {
+  if (alarm.name !== HOST_WATCHDOG_ALARM) {
+    return;
+  }
+
+  await sessionReady;
+  await verifyHostSession();
 });
 
 chrome.notifications.onButtonClicked.addListener(async (notificationId, buttonIndex) => {

@@ -34,6 +34,7 @@
   "options_page": "pages/app.html",
   "permissions": [
     "activeTab",
+    "alarms",
     "debugger",
     "notifications",
     "offscreen",

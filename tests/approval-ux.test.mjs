@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { APPROVAL_NOTIFICATION_ID, ROOM_CODE_FORMAT_ERROR, ROOM_NOT_FOUND_ERROR, WAITING_APPROVAL_TEXT, approvalNotification, approvalRequestText, approvalTransition, badgeForStatus, hostWindowPath, isHostWindowMode, isTerminalJoinError, joinErrorText, notificationButtonDecision } from "../extension/scripts/core.js";
+import { APPROVAL_NOTIFICATION_ID, ROOM_CODE_FORMAT_ERROR, ROOM_NOT_FOUND_ERROR, WAITING_APPROVAL_TEXT, approvalNotification, approvalRequestText, approvalTransition, badgeForStatus, hostWatchdogAction, hostWindowPath, isHostWindowMode, isTerminalJoinError, joinErrorText, notificationButtonDecision } from "../extension/scripts/core.js";
 
 function read(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -168,7 +168,7 @@ test("host only waits after joined registration and heartbeats the same room", (
   assert.match(offscreen, /server restarted, re-registered the same room/);
   assert.match(offscreen, /Room \$\{config\.room\} is no longer registered/);
   assert.match(background, /verifyHostSession/);
-  assert.match(background, /host process stopped/);
+  assert.match(background, /host process was not running/);
 });
 
 test("viewers wait for approval only after joined and never auto-retry unknown rooms", () => {
@@ -182,4 +182,30 @@ test("viewers wait for approval only after joined and never auto-retry unknown r
     assert.doesNotMatch(viewer, /reconnectAttempt < 4/, path);
     assert.doesNotMatch(viewer, /room code is not valid/, path);
   }
+});
+
+test("host watchdog restarts a dead or silent host in the same room", () => {
+  const now = 1000000;
+  const base = { role: "host", room: "ABCD-EFGH", tabId: 7, status: "waiting", registered: true, updatedAt: now, startedAt: now, lastWatchdogRestartAt: 0 };
+  assert.equal(hostWatchdogAction(base, now, 1), "none");
+  assert.equal(hostWatchdogAction(base, now, 0), "restart");
+  assert.equal(hostWatchdogAction({ ...base, status: "reconnecting", registered: false, updatedAt: now - 21000 }, now, 1), "restart");
+  assert.equal(hostWatchdogAction({ ...base, updatedAt: now - 21000 }, now, 1), "restart");
+  assert.equal(hostWatchdogAction({ ...base, updatedAt: now - 19000 }, now, 1), "none");
+  assert.equal(hostWatchdogAction({ ...base, lastWatchdogRestartAt: now - 5000 }, now, 0), "none");
+  assert.equal(hostWatchdogAction({ ...base, role: "idle" }, now, 0), "none");
+  assert.equal(hostWatchdogAction({ role: "idle", status: "idle" }, now, 0), "none");
+});
+
+test("background watchdog alarm and host window poll recover the host", () => {
+  const background = read("extension/scripts/background.js");
+  const popup = read("extension/scripts/popup.js");
+  const manifest = read("extension/manifest.json");
+  assert.match(background, /chrome\.alarms\.create\(HOST_WATCHDOG_ALARM, \{ periodInMinutes: 0\.5 \}\)/);
+  assert.match(background, /chrome\.alarms\.onAlarm\.addListener/);
+  assert.match(background, /hostWatchdogAction\(session, Date\.now\(\), contexts\.length\)/);
+  assert.match(background, /restartHostSameRoom/);
+  assert.match(background, /"DISPLAY_MEDIA"/);
+  assert.match(popup, /setInterval\(async \(\) => \{[\s\S]*?get-session/);
+  assert.match(manifest, /"alarms"/);
 });

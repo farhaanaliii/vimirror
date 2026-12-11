@@ -268,6 +268,31 @@ export function isHostWindowMode(search) {
   return new URLSearchParams(search).get("mode") === "host";
 }
 
+export const HOST_WATCHDOG_STALE_MS = 20000;
+export const HOST_WATCHDOG_COOLDOWN_MS = 15000;
+
+export function hostWatchdogAction(session, now, offscreenCount) {
+  if (session.role !== "host" || !session.room || !session.tabId) {
+    return "none";
+  }
+
+  if (session.lastWatchdogRestartAt && now - session.lastWatchdogRestartAt < HOST_WATCHDOG_COOLDOWN_MS) {
+    return "none";
+  }
+
+  if (offscreenCount === 0) {
+    return "restart";
+  }
+
+  const updatedAt = typeof session.updatedAt === "number" ? session.updatedAt : session.startedAt;
+
+  if (typeof updatedAt !== "number" || now - updatedAt <= HOST_WATCHDOG_STALE_MS) {
+    return "none";
+  }
+
+  return "restart";
+}
+
 export function wheelDelta(delta, mode, pageSize) {
   if (!Number.isFinite(delta)) {
     return 0;

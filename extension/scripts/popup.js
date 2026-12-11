@@ -40,6 +40,17 @@ class PopupPage {
     const response = await ExtensionStore.sendMessage({ type: "get-session" });
     this.session = this.requireSession(response);
     this.render();
+
+    if (this.hostWindow) {
+      setInterval(async () => {
+        const polled = await ExtensionStore.sendMessage({ type: "get-session" }).catch(() => null);
+
+        if (polled && polled.session) {
+          this.session = polled.session;
+          this.render();
+        }
+      }, 5000);
+    }
   }
 
   bindEvents() {

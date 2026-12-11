@@ -274,7 +274,7 @@ function startHeartbeat(generation, currentSocket) {
       return;
     }
 
-    if (Date.now() - lastPongAt > 12000) {
+    if (Date.now() - lastPongAt > 25000) {
       registered = false;
       report("reconnecting", `Room ${config.room} registration check timed out, reconnecting to re-register the same room`);
       currentSocket.close();
@@ -296,7 +296,7 @@ function scheduleReconnect(generation, reason) {
   }
 
   reconnectAttempt += 1;
-  const delay = reconnectDelayMs(reconnectAttempt);
+  const delay = Math.min(reconnectDelayMs(reconnectAttempt), 5000);
   report("reconnecting", `${reason} Reconnecting in ${Math.round(delay / 1000)}s to re-register room ${config.room}.`);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
@@ -392,7 +392,13 @@ async function connectSignaling(generation) {
     }
   });
 
-  currentSocket.addEventListener("close", () => {
+  currentSocket.addEventListener("error", () => {
+    if (isCurrentHost(generation, currentSocket)) {
+      report(hostStatus(), `Host socket error in room ${config.room}, readyState ${currentSocket.readyState}`);
+    }
+  });
+
+  currentSocket.addEventListener("close", event => {
     clearTimeout(joinedTimer);
     stopHeartbeat();
     const wasRegistered = registered;
@@ -407,7 +413,8 @@ async function connectSignaling(generation) {
       return;
     }
 
-    scheduleReconnect(generation, wasRegistered ? "Server connection lost." : "Room registration was not confirmed.");
+    const detail = `close code ${event.code}${event.reason ? ` ${event.reason}` : ""}${event.wasClean ? "" : " unclean"}`;
+    scheduleReconnect(generation, wasRegistered ? `Server connection lost (${detail}).` : `Room registration was not confirmed (${detail}).`);
   });
 
   await joined;
