@@ -37,6 +37,7 @@ pub struct Config {
     pub max_connections: usize,
     pub max_rooms: usize,
     pub web_dir: PathBuf,
+    pub log_path: Option<PathBuf>,
 }
 
 impl Config {
@@ -49,6 +50,7 @@ impl Config {
             max_connections: MAX_CONNECTIONS,
             max_rooms: MAX_ROOMS,
             web_dir: PathBuf::from("web"),
+            log_path: None,
         }
     }
 }
@@ -172,6 +174,10 @@ struct ServerState {
 const MAX_LOG_ENTRIES: usize = 200;
 
 fn push_log(state: &ServerState, message: String) {
+    if let Some(log_path) = &state.config.log_path {
+        crate::session_log::append_line(log_path, "core", &message);
+    }
+
     let mut logs = state.logs.lock().unwrap();
     logs.push_back(LogEntry {
         elapsed_secs: state.created_at.elapsed().as_secs(),
@@ -1253,6 +1259,26 @@ mod tests {
         sweep_expired_rooms(&mut rooms, Instant::now(), ROOM_TTL);
         assert!(!rooms.contains_key("STALE-ROOM"));
         assert!(rooms.contains_key("FRESH-ROOM"));
+    }
+
+    #[test]
+    fn server_logs_append_to_the_session_log_file() {
+        let dir = std::env::temp_dir().join(format!("vimirror-server-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("vimirror.log");
+        std::fs::write(&log_path, "manager header\n").unwrap();
+        let mut config = Config::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+        config.log_path = Some(log_path.clone());
+        let server = Server::bind(config).unwrap();
+
+        push_log(&server.state, "host PC joined room ABCD-EFGH".to_string());
+
+        let text = std::fs::read_to_string(&log_path).unwrap();
+        assert!(text.starts_with("manager header\n"), "log text: {text}");
+        assert!(text.contains("[core] host PC joined room ABCD-EFGH"), "log text: {text}");
+        assert_eq!(server.state.logs.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

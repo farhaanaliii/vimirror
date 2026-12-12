@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use gpui::{ClipboardItem, Context, FocusHandle, KeyDownEvent, PathPromptOptions, Window};
 
 use crate::core::{CoreServer, LogEntry, RoomSnapshot};
+use crate::session_log;
 use crate::settings::{load_settings, parse_bind, parse_port, save_settings, AppSettings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,11 +37,25 @@ pub struct ViMirrorApp {
 }
 
 impl ViMirrorApp {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let (settings, error) = match load_settings() {
-            Ok(settings) => (settings, None),
-            Err(message) => (AppSettings::default(), Some(message)),
+    pub fn new(cx: &mut Context<Self>, log_error: Option<String>) -> Self {
+        let mut startup_errors = Vec::new();
+        let settings = match load_settings() {
+            Ok(settings) => settings,
+            Err(message) => {
+                startup_errors.push(message);
+                AppSettings::default()
+            }
         };
+
+        if let Some(message) = log_error {
+            startup_errors.push(message);
+        }
+
+        for message in &startup_errors {
+            session_log::write("manager", &format!("error: {message}"));
+        }
+
+        let error = if startup_errors.is_empty() { None } else { Some(startup_errors.join(" ")) };
         let mut app = ViMirrorApp {
             bind: settings.bind,
             port: settings.port,
@@ -60,6 +75,7 @@ impl ViMirrorApp {
             started_at: None,
             focus: cx.focus_handle(),
         };
+        session_log::write("manager", &format!("settings: bind {} port {}", app.bind, app.port));
         app.start();
         app.spawn_poll(cx);
 
@@ -72,6 +88,24 @@ impl ViMirrorApp {
 
     pub fn is_running(&self) -> bool {
         self.server.is_some()
+    }
+
+    // Every manager error and notice lands in the session log. Identical
+    // repeats are skipped so the status poll cannot spam the file.
+    fn set_error(&mut self, message: String) {
+        if self.error.as_deref() != Some(message.as_str()) {
+            session_log::write("manager", &format!("error: {message}"));
+        }
+
+        self.error = Some(message);
+    }
+
+    fn set_notice(&mut self, message: String) {
+        if self.notice.as_deref() != Some(message.as_str()) {
+            session_log::write("manager", &message);
+        }
+
+        self.notice = Some(message);
     }
 
     pub fn settings(&self) -> AppSettings {
@@ -128,9 +162,9 @@ impl ViMirrorApp {
                     self.started_at = None;
                     self.connections = 0;
                     self.rooms = Vec::new();
-                    self.error = Some("ViMirror core stopped. Check the bind address and port, then press Start.".to_string());
+                    self.set_error("ViMirror core stopped. Check the bind address and port, then press Start.".to_string());
                 }
-                Err(message) => self.error = Some(message),
+                Err(message) => self.set_error(message),
             }
         }
 
@@ -142,20 +176,27 @@ impl ViMirrorApp {
             return;
         }
 
-        match CoreServer::start(self.bind, self.port, &find_web_dir()) {
+        let web_dir = find_web_dir();
+        session_log::write("manager", &format!("starting core server on {}:{} with web folder {}", self.bind, self.port, web_dir.display()));
+
+        match CoreServer::start(self.bind, self.port, &web_dir, session_log::path().as_deref()) {
             Ok(server) => {
                 self.server = Some(server);
                 self.running = Some(self.settings());
                 self.started_at = Some(Instant::now());
                 self.error = None;
-                self.notice = Some(format!("Extension server URL: {}", self.server_url()));
+                self.set_notice(format!("Extension server URL: {}", self.server_url()));
                 self.copied = false;
             }
-            Err(message) => self.error = Some(format!("Could not start ViMirror on {}:{} - {message}", self.bind, self.port)),
+            Err(message) => self.set_error(format!("Could not start ViMirror on {}:{} - {message}", self.bind, self.port)),
         }
     }
 
     pub fn stop(&mut self) {
+        if self.server.is_some() {
+            session_log::write("manager", "stopping core server");
+        }
+
         self.server = None;
         self.running = None;
         self.connections = 0;
@@ -167,13 +208,13 @@ impl ViMirrorApp {
         match save_settings(self.settings()) {
             Ok(()) => {
                 self.error = None;
-                self.notice = Some(if self.settings_mismatch() {
+                self.set_notice(if self.settings_mismatch() {
                     format!("Saved {}. ViMirror is still running on {}. Press Restart to apply.", self.configured_server_url(), self.server_url())
                 } else {
                     format!("Saved {}. Use this exact URL in the extension.", self.configured_server_url())
                 });
             }
-            Err(message) => self.error = Some(message),
+            Err(message) => self.set_error(message),
         }
     }
 
@@ -183,7 +224,7 @@ impl ViMirrorApp {
             EditTarget::Bind => self.bind.to_string(),
             EditTarget::Port => self.port.to_string(),
         };
-        self.notice = Some(match target {
+        self.set_notice(match target {
             EditTarget::Bind => "Type an IP bind address, then press Enter. Escape cancels.".to_string(),
             EditTarget::Port => "Type a port from 1 to 65535, then press Enter. Escape cancels.".to_string(),
         });
@@ -204,7 +245,7 @@ impl ViMirrorApp {
                 self.edit_text = String::new();
                 self.save_current_settings();
             }
-            Err(message) => self.error = Some(message),
+            Err(message) => self.set_error(message),
         }
     }
 
@@ -212,7 +253,7 @@ impl ViMirrorApp {
         let zip_path = match find_extension_zip() {
             Some(path) => path,
             None => {
-                self.error = Some("Extension zip not found in the data folder.".to_string());
+                self.set_error("Extension zip not found in the data folder.".to_string());
                 return;
             }
         };
@@ -238,9 +279,9 @@ impl ViMirrorApp {
                 match result {
                     Ok(path) => {
                         app.error = None;
-                        app.notice = Some(format!("Extension extracted to {}. Load that folder in your browser extensions page.", path.display()));
+                        app.set_notice(format!("Extension extracted to {}. Load that folder in your browser extensions page.", path.display()));
                     }
-                    Err(message) => app.error = Some(message),
+                    Err(message) => app.set_error(message),
                 }
 
                 cx.notify();
@@ -252,7 +293,7 @@ impl ViMirrorApp {
     pub fn copy_room_code(&mut self, code: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
         self.copied = true;
-        self.notice = Some(format!("Room code {code} copied."));
+        self.set_notice(format!("Room code {code} copied."));
     }
 
     pub fn open_room_viewer(&mut self, code: &str) {
@@ -261,7 +302,7 @@ impl ViMirrorApp {
 
     fn open_viewer(&mut self) {
         if !self.is_running() {
-            self.error = Some("Start ViMirror before opening the web viewer.".to_string());
+            self.set_error("Start ViMirror before opening the web viewer.".to_string());
             return;
         }
 
@@ -269,8 +310,16 @@ impl ViMirrorApp {
     }
 
     fn open_url(&mut self, url: &str) {
-        if let Err(message) = open_external(url) {
-            self.error = Some(message);
+        match open_external(url) {
+            Ok(()) => session_log::write("manager", &format!("opened web viewer: {url}")),
+            Err(message) => self.set_error(message),
+        }
+    }
+
+    fn open_log(&mut self) {
+        match session_log::open_in_editor() {
+            Ok(()) => session_log::write("manager", "opened session log in editor"),
+            Err(message) => self.set_error(message),
         }
     }
 
@@ -306,12 +355,15 @@ impl ViMirrorApp {
             "COPY" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.server_url()));
                 self.copied = true;
+                session_log::write("manager", &format!("copied server URL: {}", self.server_url()));
             }
             "COPY_VIEWER" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.viewer_url()));
                 self.copied = true;
+                session_log::write("manager", &format!("copied viewer URL: {}", self.viewer_url()));
             }
             "OPEN_VIEWER" => self.open_viewer(),
+            "OPEN_LOG" => self.open_log(),
             "EXTRACT" => self.extract_extension(cx),
             "ABOUT" => self.show_about = true,
             "CLOSE_ABOUT" => self.show_about = false,
@@ -332,7 +384,7 @@ impl ViMirrorApp {
                 "escape" => {
                     self.edit_target = None;
                     self.edit_text = String::new();
-                    self.notice = Some("Edit cancelled.".to_string());
+                    self.set_notice("Edit cancelled.".to_string());
                 }
                 "enter" => self.commit_edit(),
                 "backspace" => {

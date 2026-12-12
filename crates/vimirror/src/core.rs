@@ -27,7 +27,7 @@ pub struct CoreSnapshot {
 }
 
 type AbiVersion = unsafe extern "C" fn() -> u32;
-type Start = unsafe extern "C" fn(*const c_char, u16, *const c_char, *mut *mut c_void, *mut c_char, usize) -> i32;
+type Start = unsafe extern "C" fn(*const c_char, u16, *const c_char, *const c_char, *mut *mut c_void, *mut c_char, usize) -> i32;
 type SnapshotJson = unsafe extern "C" fn(*mut c_void) -> *mut c_char;
 type FreeString = unsafe extern "C" fn(*mut c_char);
 type Stop = unsafe extern "C" fn(*mut c_void);
@@ -41,7 +41,7 @@ pub struct CoreServer {
 }
 
 impl CoreServer {
-    pub fn start(bind: IpAddr, port: u16, web_dir: &Path) -> Result<CoreServer, String> {
+    pub fn start(bind: IpAddr, port: u16, web_dir: &Path, log_path: Option<&Path>) -> Result<CoreServer, String> {
         let library_path = find_core_library().ok_or_else(|| format!("{} not found beside ViMirror. Reinstall ViMirror or rebuild the core library.", core_library_name()))?;
         let library = unsafe { Library::new(&library_path) }.map_err(|error| format!("Could not load {} - {error}", library_path.display()))?;
         let abi_version: AbiVersion = load_symbol(&library, b"vimirror_core_abi_version\0")?;
@@ -51,15 +51,23 @@ impl CoreServer {
         let stop: Stop = load_symbol(&library, b"vimirror_core_stop\0")?;
         let abi = unsafe { abi_version() };
 
-        if abi != 1 {
-            return Err(format!("{} has ABI version {abi}, ViMirror needs version 1. Reinstall ViMirror.", library_path.display()));
+        if abi != 2 {
+            return Err(format!("{} has ABI version {abi}, ViMirror needs version 2. Reinstall ViMirror.", library_path.display()));
         }
 
         let bind = CString::new(bind.to_string()).map_err(|_| "bind address is invalid".to_string())?;
         let web_dir = CString::new(web_dir.to_string_lossy().into_owned()).map_err(|_| "web folder path is invalid".to_string())?;
+        let log_path = match log_path {
+            Some(log_path) => Some(CString::new(log_path.to_string_lossy().into_owned()).map_err(|_| "session log path is invalid".to_string())?),
+            None => None,
+        };
+        let log_path_ptr = match &log_path {
+            Some(log_path) => log_path.as_ptr(),
+            None => std::ptr::null(),
+        };
         let mut server = std::ptr::null_mut();
         let mut error = vec![0u8; 512];
-        let result = unsafe { start(bind.as_ptr(), port, web_dir.as_ptr(), &mut server, error.as_mut_ptr().cast::<c_char>(), error.len()) };
+        let result = unsafe { start(bind.as_ptr(), port, web_dir.as_ptr(), log_path_ptr, &mut server, error.as_mut_ptr().cast::<c_char>(), error.len()) };
 
         if result != 0 || server.is_null() {
             let message = unsafe { CStr::from_ptr(error.as_ptr().cast::<c_char>()) }.to_string_lossy().into_owned();

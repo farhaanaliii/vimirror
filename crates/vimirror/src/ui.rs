@@ -555,14 +555,38 @@ impl ViMirrorApp {
             .children(rooms.into_iter().map(|room| self.room_row(cx, room.code, room.host, room.viewer)))
     }
 
-    fn logs_panel(&self) -> impl IntoElement {
+    fn logs_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let logs: Vec<_> = self.logs.iter().rev().take(5).cloned().collect();
         let empty = logs.is_empty();
 
         self.panel()
             .h(px(162.0))
             .flex_shrink_0()
-            .child(self.panel_title("icons/list.svg", "Logs"))
+            .child(
+                div().flex().items_center().justify_between().child(self.panel_title("icons/list.svg", "Logs")).child(
+                    div()
+                        .id("open-log")
+                        .h(px(28.0))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded_full()
+                        .bg(theme::glass_soft())
+                        .border_1()
+                        .border_color(theme::border())
+                        .shadow_sm()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::ink())
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme::glass_hover()).border_color(theme::accent()))
+                        .active(|style| style.opacity(0.82))
+                        .on_click(cx.listener(|this, _event, window, cx| this.press("OPEN_LOG", window, cx)))
+                        .child(svg().path("icons/file-text.svg").size_4().text_color(theme::ink()))
+                        .child("Open log"),
+                ),
+            )
             .when(empty, |panel| panel.child(div().text_sm().text_color(theme::muted()).child("Server events will appear here.")))
             .children(logs.into_iter().map(|entry| {
                 div()
@@ -708,7 +732,7 @@ impl Render for ViMirrorApp {
                                             .flex_col()
                                             .gap(px(theme::SECTION_GAP))
                                             .child(self.rooms_panel(cx))
-                                            .child(self.logs_panel()),
+                                            .child(self.logs_panel(cx)),
                                     ),
                             )
                             .child(self.footer(cx)),
