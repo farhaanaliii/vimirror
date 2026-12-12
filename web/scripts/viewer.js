@@ -325,6 +325,7 @@ class ViewerApp {
     this.reconnectAttempt = 0;
     this.reconnectTimer = null;
     this.joinedRoom = false;
+    this.approvedOnce = false;
     this.statsTimer = null;
     this.lastBytes = 0;
     this.lastStatsAt = 0;
@@ -478,6 +479,7 @@ class ViewerApp {
 
     this.room = "";
     this.joinedRoom = false;
+    this.approvedOnce = false;
     this.setStatus("idle", "Enter a room code to watch a mirrored tab.");
   }
 
@@ -486,6 +488,7 @@ class ViewerApp {
     this.closePeer();
     this.room = "";
     this.joinedRoom = false;
+    this.approvedOnce = false;
 
     if (this.socket) {
       const socket = this.socket;
@@ -761,7 +764,7 @@ class ViewerApp {
       this.joinedRoom = true;
       this.serverInstance = message.instance;
       this.reconnectAttempt = 0;
-      this.setStatus("waiting-approval", WAITING_APPROVAL_TEXT);
+      this.setStatus(this.approvedOnce ? "connecting" : "waiting-approval", this.approvedOnce ? "Reconnected. Restoring the approved mirror..." : WAITING_APPROVAL_TEXT);
       this.sendSignal({ kind: "join-request", name: this.joinName });
     } else if (message.type === "peer-joined") {
       this.sendSignal({ kind: "join-request", name: this.joinName });
@@ -769,7 +772,7 @@ class ViewerApp {
       this.closeRoom();
     } else if (message.type === "error") {
       if (isTerminalJoinError(message)) {
-        this.failJoin(joinErrorText(message), message.code === "room_full" || message.message === "room is full" ? "That room already has a viewer." : "Room not found. Ask the host to check the room code in their ViMirror toolbar popup and the server URL, or share again.");
+        this.failJoin(joinErrorText(message), message.code === "room_full" || message.message === "room is full" ? "That room already has a viewer." : "Room not found. Ask the host to check the room code in their ViMirror side panel and the server URL, or share again.");
         return;
       }
 
@@ -782,10 +785,11 @@ class ViewerApp {
 
   async handleSignal(data) {
     if (data.kind === "join-approved") {
+      this.approvedOnce = true;
       this.setStatus("connecting", "Approved. Connecting video...");
     } else if (data.kind === "join-rejected") {
       this.leave();
-      this.showError("The host rejected the join request. If this was a mistake, join again and ask the host to click Approve in the ViMirror toolbar popup or notification.");
+      this.showError("The host rejected the join request. If this was a mistake, join again and ask the host to click Approve in the ViMirror side panel or notification.");
     } else if (data.kind === "relay-start") {
       this.relay.start(data.mimeType);
     } else if (data.kind === "control-state") {
@@ -817,6 +821,7 @@ class ViewerApp {
     }
 
     this.joinedRoom = false;
+    this.closePeer();
 
     if (!this.settings.read().autoReconnect) {
       this.setStatus("error", "Server connection lost.");
@@ -830,11 +835,17 @@ class ViewerApp {
   };
 
   onReconnectTimer = () => {
-    this.join(this.room).catch(error => this.showError(error.message));
+    this.join(this.room).catch(error => {
+      this.reconnectAttempt += 1;
+      const delay = reconnectDelayMs(this.reconnectAttempt);
+      this.setStatus("reconnecting", `ViMirror server is unreachable. Start the ViMirror app, then this viewer retries in ${Math.round(delay / 1000)}s. ${error.message}`);
+      this.reconnectTimer = setTimeout(this.onReconnectTimer, delay);
+    });
   };
 
   onJoinClick = async () => {
     this.reconnectAttempt = 0;
+    this.approvedOnce = false;
 
     try {
       await this.join(this.elements.joinCode.value);

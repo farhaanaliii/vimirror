@@ -1,5 +1,5 @@
 .popup-body {
-  width: 340px;
+  min-width: 300px;
 }
 
 #approval-box:focus-visible {

@@ -57,7 +57,7 @@ class PopupPage {
 
   hintText() {
     if (this.session.status === "connecting" || this.session.status === "reconnecting") {
-      return `Room ${this.session.room} is not registered yet. ViMirror is reconnecting to the server to re-register the same room. Do not give the code to the viewer until this says Waiting for viewer. You can close this popup and reopen it to check.`;
+      return `Room ${this.session.room} is not registered yet. ViMirror is reconnecting to the server to re-register the same room. Do not give the code to the viewer until this says Waiting for viewer. Keep this panel open to watch it register.`;
     }
 
     if (this.session.status === "error") {
@@ -69,14 +69,14 @@ class PopupPage {
     }
 
     if (this.session.role === "host" && this.session.status === "live") {
-      return "Viewer connected. You can close this popup - reopen it any time to stop sharing or change remote control.";
+      return "Viewer connected. Stop sharing or change remote control here.";
     }
 
     if (this.session.role === "host") {
-      return "Give the room code to the viewer. You can close this popup - sharing keeps running, and reopening it shows the code, Stop, and Approve or Reject again. The toolbar badge and a notification flag a waiting viewer.";
+      return "Give the room code to the viewer. This panel stays open for Copy code, Stop, and Approve or Reject. The toolbar badge and one notification flag a waiting viewer.";
     }
 
-    return "Mirror this tab to another profile. Click Share, copy the room code here, and give it to the viewer. Sharing keeps running if you close this popup.";
+    return "Mirror this tab to another profile. Click Share, copy the room code here, and give it to the viewer. This panel stays open.";
   }
 
   render() {
@@ -105,13 +105,15 @@ class PopupPage {
   }
 
   async activeTabId() {
-    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tabs = await chrome.tabs.query({ currentWindow: true });
+    const capturable = tabs.filter(tab => tab.id && tab.url && !tab.url.startsWith("chrome-extension://") && !tab.url.startsWith("chrome://") && !tab.url.startsWith("about:"));
+    const tab = capturable.find(item => item.active) || capturable.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
 
-    if (!tabs.length || !tabs[0].id) {
-      throw new Error("No active tab to share. Open the tab you want to share, then click the ViMirror toolbar button there.");
+    if (!tab) {
+      throw new Error("No tab to share. Open the tab you want to share, then click Share in the ViMirror side panel.");
     }
 
-    return tabs[0].id;
+    return tab.id;
   }
 
   onShareClick = async () => {
@@ -121,7 +123,15 @@ class PopupPage {
     try {
       const entropy = new Uint8Array(16);
       crypto.getRandomValues(entropy);
-      const response = await ExtensionStore.sendMessage({ type: "start-host", tabId: await this.activeTabId(), room: generateRoomCode(entropy) });
+      const tabId = await this.activeTabId();
+      const current = await chrome.windows.getCurrent();
+      const started = ExtensionStore.sendMessage({ type: "start-host", tabId, room: generateRoomCode(entropy) });
+
+      if (chrome.sidePanel && typeof chrome.sidePanel.open === "function") {
+        await chrome.sidePanel.open({ windowId: current.id }).catch(() => {});
+      }
+
+      const response = await started;
 
       if (!response.ok) {
         this.errorAlert.show(response.error);
@@ -207,7 +217,6 @@ class PopupPage {
 
   onOpenAppClick = async () => {
     await ExtensionStore.sendMessage({ type: "open-app" });
-    window.close();
   };
 
   onSessionChanged = changes => {

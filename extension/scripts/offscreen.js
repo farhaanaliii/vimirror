@@ -1,4 +1,4 @@
-import { reconnectDelayMs, sanitizeDisplayName } from "./core.js";
+import { hostSessionStatus, reconnectDelayMs, sanitizeDisplayName } from "./core.js";
 import { QUALITY_PRESETS, signalingUrl } from "./protocol.js";
 
 let socket = null;
@@ -7,6 +7,7 @@ let channel = null;
 let stream = null;
 let config = null;
 let approved = false;
+let live = false;
 let viewerName = "";
 let lastApprovedName = "";
 let lastApprovedAt = 0;
@@ -28,15 +29,7 @@ function report(status, log, extra = {}) {
 }
 
 function hostStatus() {
-  if (!registered) {
-    return "reconnecting";
-  }
-
-  if (approved) {
-    return "connecting";
-  }
-
-  return viewerName ? "awaiting-approval" : "waiting";
+  return hostSessionStatus({ registered, approved, live, viewerName });
 }
 
 function sendSignal(data) {
@@ -81,6 +74,8 @@ async function captureStream() {
 }
 
 function closePeer() {
+  live = Boolean(recorder && recorder.state !== "inactive");
+
   if (channel) {
     channel.close();
     channel = null;
@@ -90,8 +85,6 @@ function closePeer() {
     peer.close();
     peer = null;
   }
-
-  approved = false;
 }
 
 async function createOffer() {
@@ -101,6 +94,7 @@ async function createOffer() {
 
   channel.addEventListener("open", () => {
     stopRelayFallback();
+    live = true;
     report("live", `Viewer connected: ${viewerName}`);
     channel.send(JSON.stringify({ kind: "control-state", enabled: config.settings.controlEnabled }));
     startStats();
@@ -126,8 +120,18 @@ async function createOffer() {
   });
 
   peer.addEventListener("connectionstatechange", () => {
-    if (peer && (peer.connectionState === "failed" || peer.connectionState === "disconnected")) {
-      report(hostStatus(), "Viewer connection lost, waiting for reconnect");
+    if (!peer) {
+      return;
+    }
+
+    if (peer.connectionState === "connected") {
+      live = true;
+      report("live", "");
+    } else if (peer.connectionState === "failed") {
+      closePeer();
+      report(hostStatus(), "Viewer connection failed, waiting for the approved viewer to reconnect");
+    } else if (peer.connectionState === "disconnected") {
+      report(hostStatus(), "");
     }
   });
 
@@ -164,6 +168,7 @@ function stopRelayFallback() {
   }
 
   recorder = null;
+  live = Boolean(channel && channel.readyState === "open");
 }
 
 function startRelayFallback() {
@@ -188,6 +193,7 @@ function startRelayFallback() {
   sendSignal({ kind: "relay-start", mimeType });
   sendSignal({ kind: "control-state", enabled: config.settings.controlEnabled });
   recorder.start(250);
+  live = true;
   report("live", "Peer to peer failed, relaying through the server");
 }
 
@@ -196,7 +202,7 @@ async function approveViewer() {
     throw new Error("Room registration is lost. Wait for ViMirror to reconnect, or stop and share again.");
   }
 
-  if (approved) {
+  if (approved && (live || peer)) {
     return;
   }
 
@@ -214,9 +220,12 @@ function rejectViewer() {
     throw new Error("Room registration is lost. Wait for ViMirror to reconnect, or stop and share again.");
   }
 
+  const rejectedName = viewerName;
   sendSignal({ kind: "join-rejected" });
-  report(hostStatus(), `Rejected viewer: ${viewerName}`);
+  approved = false;
+  live = false;
   viewerName = "";
+  report(hostStatus(), `Rejected viewer: ${rejectedName}`);
 }
 
 async function handleSignal(data) {
@@ -224,8 +233,18 @@ async function handleSignal(data) {
     viewerName = data.name;
 
     if (approved) {
+      if (viewerName !== lastApprovedName) {
+        return;
+      }
+
       sendSignal({ kind: "join-approved" });
       sendSignal({ kind: "control-state", enabled: config.settings.controlEnabled });
+
+      if (!peer) {
+        await createOffer();
+        report(hostStatus(), `Approved viewer reconnected: ${viewerName}`);
+      }
+
       return;
     }
 
@@ -252,6 +271,8 @@ async function handleSignal(data) {
   } else if (data.kind === "bye") {
     stopRelayFallback();
     closePeer();
+    approved = false;
+    viewerName = "";
     report(hostStatus(), "Viewer left, still sharing");
   }
 }
@@ -366,10 +387,13 @@ async function connectSignaling(generation) {
 
       if (!approved) {
         report("awaiting-approval", `Viewer joined: ${viewerName}`);
+      } else {
+        report(hostStatus(), "");
       }
     } else if (message.type === "peer-left") {
       stopRelayFallback();
       closePeer();
+      approved = false;
       viewerName = "";
       report(hostStatus(), "Viewer left, still sharing");
     } else if (message.type === "signal") {
@@ -413,6 +437,7 @@ async function connectSignaling(generation) {
       return;
     }
 
+    stopRelayFallback();
     const detail = `close code ${event.code}${event.reason ? ` ${event.reason}` : ""}${event.wasClean ? "" : " unclean"}`;
     scheduleReconnect(generation, wasRegistered ? `Server connection lost (${detail}).` : `Room registration was not confirmed (${detail}).`);
   });
@@ -454,7 +479,7 @@ function startStats() {
     const bitrate = lastBytes && now > lastStatsAt ? (bytes - lastBytes) * 8 * 1000 / (now - lastStatsAt) : 0;
     lastBytes = bytes;
     lastStatsAt = now;
-    chrome.runtime.sendMessage({ type: "host-event", session: { status: "live", room: config.room, peerName: viewerName, registered, serverInstance, stats: { bitrate, fps, width, height, rtt, bytes } }, log: "" }).catch(() => {});
+    chrome.runtime.sendMessage({ type: "host-event", session: { status: hostStatus(), room: config.room, peerName: viewerName, registered, serverInstance, stats: { bitrate, fps, width, height, rtt, bytes } }, log: "" }).catch(() => {});
   }, 2000);
 }
 
@@ -468,6 +493,7 @@ async function startHost(message) {
   config = message;
   viewerName = "";
   approved = false;
+  live = false;
   registered = false;
   serverInstance = "";
   reconnectAttempt = 0;
@@ -507,6 +533,8 @@ function stopHost(reason) {
 
   config = null;
   viewerName = "";
+  approved = false;
+  live = false;
 
   if (reason) {
     chrome.runtime.sendMessage({ type: "stop-host", reason }).catch(() => {});

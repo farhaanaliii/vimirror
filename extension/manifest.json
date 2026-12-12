@@ -32,6 +32,9 @@
     "https://*/*"
   ],
   "options_page": "pages/app.html",
+  "side_panel": {
+    "default_path": "pages/popup.html"
+  },
   "permissions": [
     "activeTab",
     "alarms",
@@ -39,6 +42,7 @@
     "notifications",
     "offscreen",
     "scripting",
+    "sidePanel",
     "storage",
     "tabCapture",
     "tabs"

@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS, loadSession, loadSettings } from "./common.js";
-import { APPROVAL_NOTIFICATION_ID, approvalNotification, approvalTransition, badgeForStatus, clipboardText, hostWatchdogAction, notificationButtonDecision, validateServerUrl } from "./core.js";
+import { APPROVAL_NOTIFICATION_ID, approvalKey, approvalNotification, approvalTransition, badgeForStatus, clipboardText, hostWatchdogAction, notificationButtonDecision, validateServerUrl } from "./core.js";
 import { checkViMirrorServer, mouseButtonName, mouseButtonsMask, virtualKeyCode } from "./protocol.js";
 
 let session = { role: "idle", status: "idle" };
@@ -20,7 +20,7 @@ function setSession(next) {
     await chrome.action.setBadgeBackgroundColor({ color: badge.color });
     await chrome.action.setTitle({ title: badge.title });
 
-    if (previousStatus === "awaiting-approval" && session.status !== "awaiting-approval") {
+    if (session.status !== "awaiting-approval") {
       await chrome.notifications.clear(APPROVAL_NOTIFICATION_ID);
     }
 
@@ -46,17 +46,23 @@ async function openAppPage() {
 }
 
 async function openApprovalSurface() {
-  if (typeof chrome.action.openPopup === "function") {
+  if (chrome.sidePanel && typeof chrome.sidePanel.open === "function") {
     try {
       const focused = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
-      await chrome.action.openPopup({ windowId: focused.id });
+      await chrome.sidePanel.open({ windowId: focused.id });
       return;
     } catch {
-      // No focused browser window for the popup. Fall through to the app page, which carries the same approval banner.
+      // No focused browser window for the panel. Fall through to the app page, which carries the same approval banner.
     }
   }
 
   await openAppPage();
+}
+
+async function configureSidePanel() {
+  if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === "function") {
+    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
+  }
 }
 
 async function notifyApprovalNeeded() {
@@ -71,7 +77,7 @@ async function decideViewer(type) {
   await sessionReady;
 
   if (session.status !== "awaiting-approval" || session.registered !== true) {
-    return { ok: false, error: "No viewer is waiting for approval on a registered room. Reopen the ViMirror toolbar popup to check the connection state." };
+    return { ok: false, error: "No viewer is waiting for approval on a registered room. Check the ViMirror side panel to check the connection state." };
   }
 
   const response = await chrome.runtime.sendMessage({ type: `offscreen-${type}` });
@@ -81,6 +87,7 @@ async function decideViewer(type) {
   }
 
   await chrome.notifications.clear(APPROVAL_NOTIFICATION_ID);
+  await setSession({ status: type === "approve-viewer" ? "connecting" : "waiting", approvalNotifiedKey: "" });
   return { ok: true };
 }
 
@@ -172,7 +179,7 @@ async function launchHost(tabId, room, settings, extraSession) {
 
   await measureViewport(tabId);
   await ensureOffscreen();
-  await setSession({ role: "host", status: "connecting", room, tabId, peerName: "", registered: false, serverInstance: "", error: "", controlEnabled: settings.controlEnabled, quality: settings.quality, startedAt: Date.now(), ...extraSession });
+  await setSession({ role: "host", status: "connecting", room, tabId, peerName: "", registered: false, serverInstance: "", error: "", controlEnabled: settings.controlEnabled, quality: settings.quality, startedAt: Date.now(), approvalNotifiedKey: "", ...extraSession });
   await showOverlay(tabId, settings.controlEnabled);
   const response = await chrome.runtime.sendMessage({ type: "offscreen-start-host", streamId, room, settings, viewport });
 
@@ -277,7 +284,8 @@ async function stopHost(reason) {
     await hideOverlay(tabId);
   }
 
-  await setSession({ role: "idle", status: "idle", room: "", peerName: "", tabId: null, registered: false, serverInstance: "", error: "", stats: null });
+  await chrome.notifications.clear(APPROVAL_NOTIFICATION_ID);
+  await setSession({ role: "idle", status: "idle", room: "", peerName: "", tabId: null, registered: false, serverInstance: "", error: "", stats: null, approvalNotifiedKey: "" });
   await logEvent(reason ? `Sharing stopped: ${reason}` : "Sharing stopped");
 
   return session;
@@ -377,11 +385,22 @@ async function dispatchInput(event) {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
+  await configureSidePanel();
   await chrome.storage.session.remove("hostWindowId");
   const stored = await chrome.storage.local.get("settings");
 
   if (!stored.settings) {
     await chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
+  }
+});
+
+configureSidePanel().catch(() => {});
+
+chrome.action.onClicked.addListener(async tab => {
+  try {
+    await chrome.sidePanel.open({ windowId: tab.windowId });
+  } catch {
+    await openAppPage();
   }
 });
 
@@ -435,14 +454,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       const previous = { status: session.status, peerName: session.peerName };
+      const notifiedKey = session.approvalNotifiedKey ? session.approvalNotifiedKey : "";
       await setSession({ ...message.session, error: message.session.status === "error" ? message.log : "" });
 
       if (message.log) {
         await logEvent(message.log);
       }
 
-      if (approvalTransition(previous, session)) {
+      const key = approvalKey(session);
+
+      if (key && key !== notifiedKey && approvalTransition(previous, session)) {
+        await setSession({ approvalNotifiedKey: key });
         await notifyApprovalNeeded();
+      } else if (!key && notifiedKey) {
+        await setSession({ approvalNotifiedKey: "" });
       }
 
       return { ok: true };

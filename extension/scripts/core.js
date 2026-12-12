@@ -197,7 +197,7 @@ export function clipboardText(text) {
 }
 
 export const APPROVAL_NOTIFICATION_ID = "vimirror-approval";
-export const WAITING_APPROVAL_TEXT = "Waiting for the host to approve. On the host computer, the host clicks Approve in the ViMirror toolbar popup, in the ViMirror notification, or at the top of the ViMirror extension app page. The ViMirror toolbar badge shows when a viewer is waiting. Video starts only after approval.";
+export const WAITING_APPROVAL_TEXT = "Waiting for the host to approve. On the host computer, the host clicks Approve in the ViMirror side panel, in the ViMirror notification, or at the top of the ViMirror extension app page. The ViMirror toolbar badge shows when a viewer is waiting. Video starts only after approval.";
 
 export function approvalRequestText(peerName, controlEnabled) {
   const name = typeof peerName === "string" ? sanitizeDisplayName(peerName) : "";
@@ -210,7 +210,7 @@ export function approvalNotification(peerName, controlEnabled) {
   return {
     type: "basic",
     title: "ViMirror: approval needed",
-    message: `${approvalRequestText(peerName, controlEnabled)} Click Approve or Reject here, or click the ViMirror toolbar icon to open the popup.`,
+    message: `${approvalRequestText(peerName, controlEnabled)} Click Approve or Reject here, or click the ViMirror toolbar icon to open the side panel.`,
     buttons: [{ title: "Approve" }, { title: "Reject" }],
     priority: 2,
     requireInteraction: true
@@ -246,6 +246,22 @@ export function badgeForStatus(status) {
     default:
       return { text: "", color: "#6c757d", title: "ViMirror" };
   }
+}
+
+export function hostSessionStatus({ registered, approved, live, viewerName }) {
+  if (!registered) {
+    return "reconnecting";
+  }
+
+  if (approved) {
+    return live ? "live" : "connecting";
+  }
+
+  return viewerName ? "awaiting-approval" : "waiting";
+}
+
+export function approvalKey(session) {
+  return session.status === "awaiting-approval" ? `${session.room}:${session.peerName}` : "";
 }
 
 export function approvalTransition(previous, next) {
@@ -298,7 +314,7 @@ export function wheelDelta(delta, mode, pageSize) {
 }
 
 export const ROOM_CODE_FORMAT_ERROR = "Room code format is invalid. Enter 8 letters or numbers like ABCD-EFGH, without 0, 1, I, or O.";
-export const ROOM_NOT_FOUND_ERROR = "Room not found on this ViMirror server. The code format is valid, but no host is registered with that code here. The host may have stopped, the ViMirror app may have restarted, or the host and viewer may be using different server URLs. Ask the host to reopen the ViMirror toolbar popup to check the room code, or share again.";
+export const ROOM_NOT_FOUND_ERROR = "Room not found on this ViMirror server. The code format is valid, but no host is registered with that code here. The host may have stopped, the ViMirror app may have restarted, or the host and viewer may be using different server URLs. Ask the host to check the ViMirror side panel to check the room code, or share again.";
 
 export function joinErrorCode(message) {
   if (message.code) {
