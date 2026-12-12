@@ -1,5 +1,5 @@
 import { AlertBox, ExtensionStore, StatusBadge } from "./common.js";
-import { approvalRequestText, generateRoomCode, isHostWindowMode } from "./core.js";
+import { approvalRequestText, generateRoomCode } from "./core.js";
 
 class PopupPage {
   constructor() {
@@ -15,23 +15,16 @@ class PopupPage {
       approve: document.getElementById("approve"),
       reject: document.getElementById("reject"),
       share: document.getElementById("share"),
-      openHost: document.getElementById("open-host"),
       stop: document.getElementById("stop"),
       controlToggle: document.getElementById("control-toggle"),
       openApp: document.getElementById("open-app"),
       error: document.getElementById("error")
     };
     this.session = { role: "idle", status: "idle" };
-    this.hostWindow = isHostWindowMode(location.search);
     this.previousStatus = "idle";
     this.copyTimer = null;
     this.statusBadge = new StatusBadge(this.refs.statusPill, this.refs.statusText);
     this.errorAlert = new AlertBox(this.refs.error);
-
-    if (this.hostWindow) {
-      document.body.classList.add("host-window");
-      document.title = "ViMirror host";
-    }
   }
 
   async init() {
@@ -41,21 +34,18 @@ class PopupPage {
     this.session = this.requireSession(response);
     this.render();
 
-    if (this.hostWindow) {
-      setInterval(async () => {
-        const polled = await ExtensionStore.sendMessage({ type: "get-session" }).catch(() => null);
+    setInterval(async () => {
+      const polled = await ExtensionStore.sendMessage({ type: "get-session" }).catch(() => null);
 
-        if (polled && polled.session) {
-          this.session = polled.session;
-          this.render();
-        }
-      }, 5000);
-    }
+      if (polled && polled.session) {
+        this.session = polled.session;
+        this.render();
+      }
+    }, 5000);
   }
 
   bindEvents() {
     this.refs.share.addEventListener("click", this.onShareClick);
-    this.refs.openHost.addEventListener("click", this.onOpenHostClick);
     this.refs.stop.addEventListener("click", this.onStopClick);
     this.refs.approve.addEventListener("click", this.onApproveClick);
     this.refs.reject.addEventListener("click", this.onRejectClick);
@@ -67,7 +57,7 @@ class PopupPage {
 
   hintText() {
     if (this.session.status === "connecting" || this.session.status === "reconnecting") {
-      return `Room ${this.session.room} is not registered yet. Keep this window open while ViMirror reconnects to the server and re-registers the same room. Do not give the code to the viewer until this says Waiting for viewer.`;
+      return `Room ${this.session.room} is not registered yet. ViMirror is reconnecting to the server to re-register the same room. Do not give the code to the viewer until this says Waiting for viewer. You can close this popup and reopen it to check.`;
     }
 
     if (this.session.status === "error") {
@@ -79,14 +69,14 @@ class PopupPage {
     }
 
     if (this.session.role === "host" && this.session.status === "live") {
-      return "Viewer connected. Keep this window open to stop sharing or change remote control.";
+      return "Viewer connected. You can close this popup - reopen it any time to stop sharing or change remote control.";
     }
 
     if (this.session.role === "host") {
-      return this.hostWindow ? "Keep this host window open. Give the room code to the viewer. When they join, Approve and Reject appear here and in a notification." : "Sharing is on. The room code and approval buttons stay in the ViMirror host window, not in this popup.";
+      return "Give the room code to the viewer. You can close this popup - sharing keeps running, and reopening it shows the code, Stop, and Approve or Reject again. The toolbar badge and a notification flag a waiting viewer.";
     }
 
-    return this.hostWindow ? "Sharing stopped. Share the same tab again from here, or close this window." : "Mirror this tab to another profile. Sharing opens a ViMirror host window that stays open, so the room code and Approve button stay reachable.";
+    return "Mirror this tab to another profile. Click Share, copy the room code here, and give it to the viewer. Sharing keeps running if you close this popup.";
   }
 
   render() {
@@ -98,9 +88,6 @@ class PopupPage {
     this.refs.roomCode.textContent = this.session.room ? this.session.room : "----";
     this.refs.copyRoom.disabled = this.session.registered !== true;
     this.refs.share.classList.toggle("d-none", hosting);
-    this.refs.share.innerHTML = this.hostWindow ? '<i data-lucide="monitor-up"></i> Share the tab again' : '<i data-lucide="monitor-up"></i> Share this tab';
-    this.refs.openHost.classList.toggle("d-none", !hosting || this.hostWindow);
-    this.refs.openHost.innerHTML = awaiting ? '<i data-lucide="app-window"></i> Open host window to approve' : '<i data-lucide="app-window"></i> Open host window';
     this.refs.stop.classList.toggle("d-none", !hosting);
     this.refs.approvalBox.classList.toggle("d-none", !awaiting);
     this.refs.approvalText.textContent = approvalRequestText(this.session.peerName, this.session.controlEnabled !== false);
@@ -118,13 +105,6 @@ class PopupPage {
   }
 
   async activeTabId() {
-    const params = new URLSearchParams(location.search);
-    const paramTabId = Number(params.get("tabId"));
-
-    if (params.has("tabId") && Number.isInteger(paramTabId) && paramTabId > 0) {
-      return paramTabId;
-    }
-
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
 
     if (!tabs.length || !tabs[0].id) {
@@ -150,33 +130,10 @@ class PopupPage {
 
       this.session = this.requireSession(response);
       this.render();
-
-      if (!response.hostWindowOpened && !this.hostWindow) {
-        this.errorAlert.show("Sharing started, but the host window could not open. Use Open host window below so the room code and approval buttons stay reachable.");
-      }
     } catch (error) {
       this.errorAlert.show(error.message ? error.message : String(error));
     } finally {
       this.refs.share.disabled = false;
-    }
-  };
-
-  onOpenHostClick = async () => {
-    this.errorAlert.clear();
-
-    try {
-      const response = await ExtensionStore.sendMessage({ type: "open-host-window", tabId: this.session.tabId });
-
-      if (!response.ok) {
-        this.errorAlert.show(response.error);
-        return;
-      }
-
-      if (!this.hostWindow) {
-        window.close();
-      }
-    } catch (error) {
-      this.errorAlert.show(error.message ? error.message : String(error));
     }
   };
 
@@ -250,10 +207,7 @@ class PopupPage {
 
   onOpenAppClick = async () => {
     await ExtensionStore.sendMessage({ type: "open-app" });
-
-    if (!this.hostWindow) {
-      window.close();
-    }
+    window.close();
   };
 
   onSessionChanged = changes => {

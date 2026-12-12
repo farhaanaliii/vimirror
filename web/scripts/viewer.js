@@ -769,7 +769,7 @@ class ViewerApp {
       this.closeRoom();
     } else if (message.type === "error") {
       if (isTerminalJoinError(message)) {
-        this.failJoin(joinErrorText(message), message.code === "room_full" || message.message === "room is full" ? "That room already has a viewer." : "Room not found. Check the host window, server URL, or ask the host to share again.");
+        this.failJoin(joinErrorText(message), message.code === "room_full" || message.message === "room is full" ? "That room already has a viewer." : "Room not found. Ask the host to check the room code in their ViMirror toolbar popup and the server URL, or share again.");
         return;
       }
 
@@ -785,7 +785,7 @@ class ViewerApp {
       this.setStatus("connecting", "Approved. Connecting video...");
     } else if (data.kind === "join-rejected") {
       this.leave();
-      this.showError("The host rejected the join request. If this was a mistake, join again and ask the host to click Approve in the ViMirror host window.");
+      this.showError("The host rejected the join request. If this was a mistake, join again and ask the host to click Approve in the ViMirror toolbar popup or notification.");
     } else if (data.kind === "relay-start") {
       this.relay.start(data.mimeType);
     } else if (data.kind === "control-state") {

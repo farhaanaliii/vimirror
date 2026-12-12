@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { APPROVAL_NOTIFICATION_ID, ROOM_CODE_FORMAT_ERROR, ROOM_NOT_FOUND_ERROR, WAITING_APPROVAL_TEXT, approvalNotification, approvalRequestText, approvalTransition, badgeForStatus, hostWatchdogAction, hostWindowPath, isHostWindowMode, isTerminalJoinError, joinErrorText, notificationButtonDecision } from "../extension/scripts/core.js";
+import { APPROVAL_NOTIFICATION_ID, ROOM_CODE_FORMAT_ERROR, ROOM_NOT_FOUND_ERROR, WAITING_APPROVAL_TEXT, approvalNotification, approvalRequestText, approvalTransition, badgeForStatus, hostWatchdogAction, isTerminalJoinError, joinErrorText, notificationButtonDecision } from "../extension/scripts/core.js";
 
 function read(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -23,7 +23,7 @@ test("approvalNotification carries Approve and Reject buttons and stays until de
   assert.deepEqual(notification.buttons, [{ title: "Approve" }, { title: "Reject" }]);
   assert.equal(notification.requireInteraction, true);
   assert.match(notification.message, /Laptop wants to watch/);
-  assert.match(notification.message, /ViMirror host window/);
+  assert.match(notification.message, /click the ViMirror toolbar icon to open the popup/);
   assert.equal(APPROVAL_NOTIFICATION_ID, "vimirror-approval");
 });
 
@@ -50,31 +50,48 @@ test("approvalTransition fires once per waiting viewer, not on duplicate reports
   assert.ok(!approvalTransition({ status: "idle" }, { status: "waiting", peerName: "" }));
 });
 
-test("hostWindowPath reuses the popup page in host mode with the shared tab", () => {
-  assert.equal(hostWindowPath(42), "pages/popup.html?mode=host&tabId=42");
-  assert.equal(hostWindowPath(null), "pages/popup.html?mode=host");
-  assert.equal(hostWindowPath(0), "pages/popup.html?mode=host");
-  assert.equal(hostWindowPath("42"), "pages/popup.html?mode=host");
-  assert.ok(isHostWindowMode("?mode=host&tabId=42"));
-  assert.ok(!isHostWindowMode("?tabId=42"));
-  assert.ok(!isHostWindowMode(""));
+test("share flow stays in the normal popup and never opens an external host window", () => {
+  for (const path of ["extension/scripts/background.js", "extension/scripts/popup.js", "extension/scripts/app.js", "extension/scripts/core.js", "extension/pages/popup.html", "extension/pages/app.html", "extension/styles/app.css", "web/scripts/viewer.js", "web/index.html"]) {
+    const source = read(path);
+    assert.doesNotMatch(source, /chrome\.windows\.create/, path);
+    assert.doesNotMatch(source, /open-host/, path);
+    assert.doesNotMatch(source, /host window/i, path);
+    assert.doesNotMatch(source, /mode=host/, path);
+  }
+
+  const manifest = JSON.parse(read("extension/manifest.json"));
+  assert.equal(manifest.action.default_popup, "pages/popup.html");
+  assert.ok(manifest.permissions.includes("notifications"));
 });
 
 test("waiting text tells the viewer exactly where the host approves", () => {
-  assert.match(WAITING_APPROVAL_TEXT, /host window that opened when sharing started/);
+  assert.match(WAITING_APPROVAL_TEXT, /ViMirror toolbar popup/);
   assert.match(WAITING_APPROVAL_TEXT, /ViMirror notification/);
   assert.match(WAITING_APPROVAL_TEXT, /extension app page/);
+  assert.match(WAITING_APPROVAL_TEXT, /toolbar badge/);
   assert.match(WAITING_APPROVAL_TEXT, /Video starts only after approval/);
 });
 
-test("background opens the host window on share and wires notification buttons", () => {
+test("background badges and notifies for approval without opening a window on share", () => {
   const background = read("extension/scripts/background.js");
-  assert.match(background, /chrome\.windows\.create/);
-  assert.match(background, /hostWindowPath\(/);
+  assert.doesNotMatch(background, /chrome\.windows\.create/);
+  assert.doesNotMatch(background, /open-host-window|hostWindowOpened/);
+  assert.match(background, /chrome\.action\.setBadgeText/);
+  assert.match(background, /chrome\.action\.setTitle\(\{ title: badge\.title \}\)/);
+  assert.match(background, /chrome\.notifications\.create\(APPROVAL_NOTIFICATION_ID/);
   assert.match(background, /chrome\.notifications\.onButtonClicked\.addListener/);
-  assert.match(background, /chrome\.notifications\.onClicked\.addListener/);
-  assert.match(background, /approvalTransition\(previous, session\)/);
+  assert.match(background, /chrome\.notifications\.onClicked\.addListener[\s\S]*?openApprovalSurface\(\)/);
+  assert.match(background, /approvalTransition\(previous, session\)[\s\S]*?notifyApprovalNeeded\(\)/);
   assert.match(background, /badgeForStatus\(session\.status\)/);
+});
+
+test("notification click tries the action popup and falls back to the app page", () => {
+  const background = read("extension/scripts/background.js");
+  assert.match(background, /typeof chrome\.action\.openPopup === "function"/);
+  assert.match(background, /chrome\.action\.openPopup\(\{ windowId: focused\.id \}\)/);
+  assert.match(background, /async function openApprovalSurface\(\) \{[\s\S]*?await openAppPage\(\);/);
+  assert.match(background, /chrome\.tabs\.query\(\{ url \}\)/);
+  assert.match(background, /chrome\.tabs\.create\(\{ url \}\)/);
 });
 
 test("offscreen does not re-report approval for an already approved viewer", () => {
@@ -84,25 +101,45 @@ test("offscreen does not re-report approval for an already approved viewer", () 
   assert.match(offscreen, /report\(hostStatus\(\), previousInstance/);
 });
 
-test("popup and app page expose actionable approval and host window controls", () => {
+test("popup and app page expose actionable approval, room code, copy, and stop controls", () => {
   const popup = read("extension/pages/popup.html");
   const app = read("extension/pages/app.html");
   for (const page of [popup, app]) {
     assert.match(page, /id="approval-box" class="alert alert-warning/);
     assert.match(page, /id="approve" class="btn btn-success/);
     assert.match(page, /id="reject" class="btn btn-outline-danger/);
-    assert.match(page, /id="open-host"/);
+    assert.match(page, /id="room-code"/);
+    assert.match(page, /id="copy-room"/);
     assert.match(page, /Approval needed/);
+    assert.doesNotMatch(page, /id="open-host"/);
   }
 
+  assert.match(popup, /id="share"/);
+  assert.match(popup, /id="stop"/);
+  assert.match(popup, /Sharing keeps running if you close this popup/);
+  assert.match(app, /id="stop-host"/);
+  assert.match(app, /reopen it any time for the room code, Stop, and Approve or Reject/);
   assert.ok(app.indexOf('id="approval-box"') < app.indexOf('class="nav nav-tabs"'), "app approval sits above the tabs so no tab can hide it");
+});
+
+test("reopened popup restores the live session and its controls from the background", () => {
+  const popup = read("extension/scripts/popup.js");
+  assert.match(popup, /ExtensionStore\.sendMessage\(\{ type: "get-session" \}\)/);
+  assert.match(popup, /chrome\.storage\.session\.onChanged\.addListener\(this\.onSessionChanged\)/);
+  assert.match(popup, /this\.refs\.roomBox\.classList\.toggle\("d-none", !this\.session\.room\)/);
+  assert.match(popup, /this\.refs\.copyRoom\.disabled = this\.session\.registered !== true/);
+  assert.match(popup, /this\.refs\.stop\.classList\.toggle\("d-none", !hosting\)/);
+  assert.match(popup, /this\.refs\.approvalBox\.classList\.toggle\("d-none", !awaiting\)/);
+  assert.match(popup, /navigator\.clipboard\.writeText\(this\.session\.room\)/);
+  assert.match(popup, /reopening it shows the code, Stop, and Approve or Reject again/);
+  assert.doesNotMatch(popup, /hostWindow|open-host-window/);
 });
 
 test("web viewer waiting state uses the shared exact approval guidance", () => {
   const viewer = read("web/scripts/viewer.js");
   assert.match(viewer, /WAITING_APPROVAL_TEXT/);
   assert.match(viewer, /setStatus\("waiting-approval", WAITING_APPROVAL_TEXT\)/);
-  assert.match(read("web/index.html"), /host window that opened when sharing started/);
+  assert.match(read("web/index.html"), /ViMirror toolbar popup/);
 });
 
 test("extension contexts only answer their own runtime messages", () => {
@@ -197,7 +234,7 @@ test("host watchdog restarts a dead or silent host in the same room", () => {
   assert.equal(hostWatchdogAction({ role: "idle", status: "idle" }, now, 0), "none");
 });
 
-test("background watchdog alarm and host window poll recover the host", () => {
+test("background watchdog alarm and popup poll recover the host", () => {
   const background = read("extension/scripts/background.js");
   const popup = read("extension/scripts/popup.js");
   const manifest = read("extension/manifest.json");

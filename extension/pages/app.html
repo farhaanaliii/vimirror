@@ -32,7 +32,6 @@
       <div class="d-flex flex-wrap gap-2">
         <button id="approve" class="btn btn-success px-4 py-2 fw-semibold" type="button"><i data-lucide="check"></i> Approve</button>
         <button id="reject" class="btn btn-outline-danger px-4 py-2 fw-semibold" type="button"><i data-lucide="x"></i> Reject</button>
-        <button id="open-host" class="btn btn-dark px-3 py-2" type="button"><i data-lucide="app-window"></i> Open host window</button>
       </div>
     </div>
   </div>
@@ -50,13 +49,12 @@
           <div class="card h-100 shadow-sm">
             <div class="card-body">
               <h2 class="card-title h5"><i data-lucide="monitor-up"></i> Share from this profile</h2>
-              <p class="text-body-secondary small">Open the tab you want to share and click Share in the ViMirror toolbar popup. A ViMirror host window then stays open with the room code and approval buttons. Give the room code to the other profile. Nothing streams until you approve the viewer in the host window, the notification, or the approval banner at the top of this page.</p>
+              <p class="text-body-secondary small">Open the tab you want to share, click the ViMirror toolbar icon, and click Share in the popup. Copy the room code from the popup and give it to the other profile. The popup can be closed while sharing - reopen it any time for the room code, Stop, and Approve or Reject. When a viewer joins, the toolbar badge and a notification flag it, and the approval banner also appears at the top of this page. Nothing streams until you approve the viewer.</p>
               <div id="host-room" class="text-center my-3 d-none">
                 <div class="text-body-secondary small text-uppercase">Room code</div>
                 <div id="room-code" class="fs-2 fw-bold font-monospace user-select-all">----</div>
                 <button id="copy-room" class="btn btn-outline-primary btn-sm" type="button"><i data-lucide="copy"></i> Copy code</button>
               </div>
-              <button id="open-host-card" class="btn btn-warning fw-semibold w-100 mb-3 d-none" type="button"><i data-lucide="app-window"></i> Open host window</button>
               <div class="form-check form-switch mb-3">
                 <input id="control-toggle" class="form-check-input" type="checkbox" checked>
                 <label class="form-check-label" for="control-toggle">Allow remote control</label>

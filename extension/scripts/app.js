@@ -193,7 +193,7 @@ class ViewerSession {
       this.closeRoom();
     } else if (message.type === "error") {
       if (isTerminalJoinError(message)) {
-        this.failJoin(joinErrorText(message), message.code === "room_full" || message.message === "room is full" ? "That room already has a viewer." : "Room not found. Check the host window, server URL, or ask the host to share again.");
+        this.failJoin(joinErrorText(message), message.code === "room_full" || message.message === "room is full" ? "That room already has a viewer." : "Room not found. Ask the host to check the room code in their ViMirror toolbar popup and the server URL, or share again.");
         return;
       }
 
@@ -209,7 +209,7 @@ class ViewerSession {
       this.setStatus("connecting", "Approved. Connecting video...");
     } else if (data.kind === "join-rejected") {
       this.leave();
-      this.callbacks.onError("The host rejected the join request. If this was a mistake, join again and ask the host to click Approve in the ViMirror host window.");
+      this.callbacks.onError("The host rejected the join request. If this was a mistake, join again and ask the host to click Approve in the ViMirror toolbar popup or notification.");
     } else if (data.kind === "relay-start") {
       this.startRelayPlayback(data.mimeType);
     } else if (data.kind === "control-state" || data.kind === "pong") {
@@ -515,8 +515,6 @@ class AppPage {
       approvalText: document.getElementById("approval-text"),
       approve: document.getElementById("approve"),
       reject: document.getElementById("reject"),
-      openHost: document.getElementById("open-host"),
-      openHostCard: document.getElementById("open-host-card"),
       controlToggle: document.getElementById("control-toggle"),
       hostQuality: document.getElementById("host-quality"),
       stopHost: document.getElementById("stop-host"),
@@ -609,8 +607,6 @@ class AppPage {
   bindHostControls() {
     this.refs.approve.addEventListener("click", this.onApproveClick);
     this.refs.reject.addEventListener("click", this.onRejectClick);
-    this.refs.openHost.addEventListener("click", this.onOpenHostClick);
-    this.refs.openHostCard.addEventListener("click", this.onOpenHostClick);
     this.refs.stopHost.addEventListener("click", this.onStopHostClick);
     this.refs.copyRoom.addEventListener("click", this.onCopyRoomClick);
     this.refs.controlToggle.addEventListener("change", this.onControlToggleChange);
@@ -655,14 +651,6 @@ class AppPage {
     this.refs.approvalText.textContent = approvalRequestText(this.session.peerName, this.session.controlEnabled !== false);
     this.refs.approve.disabled = false;
     this.refs.reject.disabled = false;
-    this.refs.openHostCard.classList.toggle("d-none", this.session.role !== "host");
-    const openHostLabel = awaiting ? "approve" : "open";
-
-    if (this.refs.openHostCard.dataset.label !== openHostLabel) {
-      this.refs.openHostCard.dataset.label = openHostLabel;
-      this.refs.openHostCard.innerHTML = awaiting ? '<i data-lucide="app-window"></i> Open host window to approve' : '<i data-lucide="app-window"></i> Open host window';
-      window.lucide.createIcons();
-    }
     this.refs.stopHost.classList.toggle("d-none", this.session.role !== "host");
     this.refs.controlToggle.checked = this.session.controlEnabled !== false;
     this.refs.controlToggle.disabled = this.session.role !== "host";
@@ -773,15 +761,6 @@ class AppPage {
   onApproveClick = () => this.decideViewer("approve-viewer");
 
   onRejectClick = () => this.decideViewer("reject-viewer");
-
-  onOpenHostClick = async () => {
-    this.errorAlert.clear();
-    const response = await ExtensionStore.sendMessage({ type: "open-host-window", tabId: this.session.tabId });
-
-    if (!response.ok) {
-      this.errorAlert.show(response.error);
-    }
-  };
 
   onStopHostClick = async () => {
     const response = await ExtensionStore.sendMessage({ type: "stop-host" });

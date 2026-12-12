@@ -2,12 +2,6 @@
   width: 340px;
 }
 
-.popup-body.host-window {
-  margin-inline: auto;
-  max-width: 440px;
-  width: auto;
-}
-
 #approval-box:focus-visible {
   outline: 3px solid var(--bs-warning);
   outline-offset: 2px;

@@ -1,11 +1,10 @@
 import { DEFAULT_SETTINGS, loadSession, loadSettings } from "./common.js";
-import { APPROVAL_NOTIFICATION_ID, approvalNotification, approvalTransition, badgeForStatus, clipboardText, hostWatchdogAction, hostWindowPath, notificationButtonDecision, validateServerUrl } from "./core.js";
+import { APPROVAL_NOTIFICATION_ID, approvalNotification, approvalTransition, badgeForStatus, clipboardText, hostWatchdogAction, notificationButtonDecision, validateServerUrl } from "./core.js";
 import { checkViMirrorServer, mouseButtonName, mouseButtonsMask, virtualKeyCode } from "./protocol.js";
 
 let session = { role: "idle", status: "idle" };
 let debuggerAttached = false;
 let viewport = { width: 1280, height: 720 };
-let hostWindowOpening = null;
 let hostRestarting = null;
 let sessionQueue = Promise.resolve();
 const HOST_WATCHDOG_ALARM = "vimirror-host-watchdog";
@@ -32,42 +31,32 @@ function setSession(next) {
   return queued;
 }
 
-async function openHostWindow(tabId) {
-  if (hostWindowOpening) {
-    return hostWindowOpening;
+async function openAppPage() {
+  const url = chrome.runtime.getURL("pages/app.html");
+  const tabs = await chrome.tabs.query({ url });
+
+  if (tabs.length > 0 && tabs[0].id) {
+    await chrome.tabs.update(tabs[0].id, { active: true });
+    await chrome.windows.update(tabs[0].windowId, { focused: true });
+    return tabs[0].id;
   }
 
-  hostWindowOpening = (async () => {
-    const targetTabId = Number.isInteger(tabId) && tabId > 0 ? tabId : session.tabId;
-    const url = chrome.runtime.getURL(hostWindowPath(targetTabId));
-    const stored = await chrome.storage.session.get("hostWindowId");
+  const created = await chrome.tabs.create({ url });
+  return created.id;
+}
 
-    if (stored.hostWindowId) {
-      try {
-        const existing = await chrome.windows.get(stored.hostWindowId, { populate: true });
-        const existingTab = existing.tabs && existing.tabs.length ? existing.tabs[0] : null;
-
-        if (existingTab && existingTab.url !== url) {
-          await chrome.tabs.update(existingTab.id, { url });
-        }
-
-        await chrome.windows.update(existing.id, { focused: true, drawAttention: true });
-        return existing.id;
-      } catch {
-        await chrome.storage.session.remove("hostWindowId");
-      }
+async function openApprovalSurface() {
+  if (typeof chrome.action.openPopup === "function") {
+    try {
+      const focused = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
+      await chrome.action.openPopup({ windowId: focused.id });
+      return;
+    } catch {
+      // No focused browser window for the popup. Fall through to the app page, which carries the same approval banner.
     }
-
-    const created = await chrome.windows.create({ url, type: "popup", width: 400, height: 680, focused: true });
-    await chrome.storage.session.set({ hostWindowId: created.id });
-    return created.id;
-  })();
-
-  try {
-    return await hostWindowOpening;
-  } finally {
-    hostWindowOpening = null;
   }
+
+  await openAppPage();
 }
 
 async function notifyApprovalNeeded() {
@@ -76,19 +65,13 @@ async function notifyApprovalNeeded() {
   } catch (error) {
     await logEvent(`Approval notification failed: ${error.message ? error.message : error}`);
   }
-
-  try {
-    await openHostWindow(session.tabId);
-  } catch (error) {
-    await logEvent(`Host window could not open for approval: ${error.message ? error.message : error}`);
-  }
 }
 
 async function decideViewer(type) {
   await sessionReady;
 
   if (session.status !== "awaiting-approval" || session.registered !== true) {
-    return { ok: false, error: "No viewer is waiting for approval on a registered room. Check the host window connection state." };
+    return { ok: false, error: "No viewer is waiting for approval on a registered room. Reopen the ViMirror toolbar popup to check the connection state." };
   }
 
   const response = await chrome.runtime.sendMessage({ type: `offscreen-${type}` });
@@ -394,6 +377,7 @@ async function dispatchInput(event) {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
+  await chrome.storage.session.remove("hostWindowId");
   const stored = await chrome.storage.local.get("settings");
 
   if (!stored.settings) {
@@ -401,7 +385,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
 });
 
-const BACKGROUND_MESSAGE_TYPES = new Set(["get-session", "start-host", "open-host-window", "stop-host", "approve-viewer", "reject-viewer", "set-control", "set-quality", "host-event", "host-input", "host-viewport", "open-app"]);
+const BACKGROUND_MESSAGE_TYPES = new Set(["get-session", "start-host", "stop-host", "approve-viewer", "reject-viewer", "set-control", "set-quality", "host-event", "host-input", "host-viewport", "open-app"]);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!BACKGROUND_MESSAGE_TYPES.has(message.type)) {
@@ -417,21 +401,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (message.type === "start-host") {
       const started = await startHost(message.tabId, message.room);
-      let hostWindowOpened = true;
-
-      try {
-        await openHostWindow(message.tabId);
-      } catch (error) {
-        hostWindowOpened = false;
-        await logEvent(`Host window could not open after sharing started: ${error.message ? error.message : error}`);
-      }
-
-      return { ok: true, session: started, hostWindowOpened };
-    }
-
-    if (message.type === "open-host-window") {
-      await openHostWindow(message.tabId);
-      return { ok: true, session };
+      return { ok: true, session: started };
     }
 
     if (message.type === "stop-host") {
@@ -488,7 +458,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === "open-app") {
-      await chrome.tabs.create({ url: chrome.runtime.getURL("pages/app.html") });
+      await openAppPage();
       return { ok: true };
     }
 
@@ -528,7 +498,7 @@ chrome.notifications.onButtonClicked.addListener(async (notificationId, buttonIn
     }
   } catch (error) {
     await logEvent(`Approval from notification failed: ${error.message ? error.message : error}`);
-    await openHostWindow(session.tabId).catch(() => {});
+    await openApprovalSurface().catch(() => {});
   }
 });
 
@@ -538,15 +508,7 @@ chrome.notifications.onClicked.addListener(async notificationId => {
   }
 
   await sessionReady;
-  await openHostWindow(session.tabId).catch(error => logEvent(`Host window could not open from notification: ${error.message ? error.message : error}`));
-});
-
-chrome.windows.onRemoved.addListener(async windowId => {
-  const stored = await chrome.storage.session.get("hostWindowId");
-
-  if (stored.hostWindowId === windowId) {
-    await chrome.storage.session.remove("hostWindowId");
-  }
+  await openApprovalSurface().catch(error => logEvent(`Approval surface could not open from notification: ${error.message ? error.message : error}`));
 });
 
 chrome.tabs.onRemoved.addListener(async tabId => {

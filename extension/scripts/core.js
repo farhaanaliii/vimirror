@@ -197,7 +197,7 @@ export function clipboardText(text) {
 }
 
 export const APPROVAL_NOTIFICATION_ID = "vimirror-approval";
-export const WAITING_APPROVAL_TEXT = "Waiting for the host to approve. On the host computer, the host clicks Approve in the ViMirror host window that opened when sharing started. They can also approve from the ViMirror notification or the top of the ViMirror extension app page. Video starts only after approval.";
+export const WAITING_APPROVAL_TEXT = "Waiting for the host to approve. On the host computer, the host clicks Approve in the ViMirror toolbar popup, in the ViMirror notification, or at the top of the ViMirror extension app page. The ViMirror toolbar badge shows when a viewer is waiting. Video starts only after approval.";
 
 export function approvalRequestText(peerName, controlEnabled) {
   const name = typeof peerName === "string" ? sanitizeDisplayName(peerName) : "";
@@ -210,7 +210,7 @@ export function approvalNotification(peerName, controlEnabled) {
   return {
     type: "basic",
     title: "ViMirror: approval needed",
-    message: `${approvalRequestText(peerName, controlEnabled)} Click Approve or Reject here, or use the ViMirror host window.`,
+    message: `${approvalRequestText(peerName, controlEnabled)} Click Approve or Reject here, or click the ViMirror toolbar icon to open the popup.`,
     buttons: [{ title: "Approve" }, { title: "Reject" }],
     priority: 2,
     requireInteraction: true
@@ -234,13 +234,13 @@ export function badgeForStatus(status) {
     case "awaiting-approval":
       return { text: "1", color: "#dc3545", title: "ViMirror: viewer waiting - click to approve or reject" };
     case "waiting":
-      return { text: "WAIT", color: "#0d6efd", title: "ViMirror: sharing, waiting for a viewer" };
+      return { text: "WAIT", color: "#0d6efd", title: "ViMirror: sharing, waiting for a viewer - click for the room code" };
     case "connecting":
-      return { text: "WAIT", color: "#0d6efd", title: "ViMirror: viewer approved, connecting" };
+      return { text: "WAIT", color: "#0d6efd", title: "ViMirror: viewer approved, connecting - click for details" };
     case "reconnecting":
-      return { text: "WAIT", color: "#fd7e14", title: "ViMirror: reconnecting" };
+      return { text: "WAIT", color: "#fd7e14", title: "ViMirror: reconnecting - click for details" };
     case "live":
-      return { text: "LIVE", color: "#198754", title: "ViMirror: sharing live" };
+      return { text: "LIVE", color: "#198754", title: "ViMirror: sharing live - click to stop or change control" };
     case "error":
       return { text: "!", color: "#dc3545", title: "ViMirror: sharing error - click for details" };
     default:
@@ -254,18 +254,6 @@ export function approvalTransition(previous, next) {
   }
 
   return previous.status !== "awaiting-approval" || previous.peerName !== next.peerName;
-}
-
-export function hostWindowPath(tabId) {
-  if (Number.isInteger(tabId) && tabId > 0) {
-    return `pages/popup.html?mode=host&tabId=${tabId}`;
-  }
-
-  return "pages/popup.html?mode=host";
-}
-
-export function isHostWindowMode(search) {
-  return new URLSearchParams(search).get("mode") === "host";
 }
 
 export const HOST_WATCHDOG_STALE_MS = 20000;
@@ -310,7 +298,7 @@ export function wheelDelta(delta, mode, pageSize) {
 }
 
 export const ROOM_CODE_FORMAT_ERROR = "Room code format is invalid. Enter 8 letters or numbers like ABCD-EFGH, without 0, 1, I, or O.";
-export const ROOM_NOT_FOUND_ERROR = "Room not found on this ViMirror server. The code format is valid, but no host is registered with that code here. The host may have stopped, the ViMirror app may have restarted, or the host and viewer may be using different server URLs. Ask the host to check the host window or share again.";
+export const ROOM_NOT_FOUND_ERROR = "Room not found on this ViMirror server. The code format is valid, but no host is registered with that code here. The host may have stopped, the ViMirror app may have restarted, or the host and viewer may be using different server URLs. Ask the host to reopen the ViMirror toolbar popup to check the room code, or share again.";
 
 export function joinErrorCode(message) {
   if (message.code) {
