@@ -13,17 +13,18 @@ Mirror one browser tab to another browser profile or a web viewer page, with app
 
 </div>
 
-ViMirror shares a single browser tab from a host profile to a viewer profile. Video and control travel peer to peer over WebRTC when the network allows it. The one ViMirror GUI app loads its own core DLL, which contains the signaling server, and introduces the two profiles to each other. If peer to peer is blocked, ViMirror can relay encoded video through that internal server instead, and the setting can turn that fallback off.
+ViMirror shares a single browser tab from a host profile to an extension viewer profile or a plain web viewer tab. Video and control travel peer to peer over WebRTC when the network allows it. The one ViMirror GUI app loads its own core DLL, which contains the signaling server, and introduces the two profiles to each other. If peer to peer is blocked, ViMirror can relay encoded video through that internal server instead, and the setting can turn that fallback off.
 
 The host approves every viewer before any video is sent, can disable control at any time, and can stop sharing instantly. It works between two profiles on one PC, or across machines when ViMirror is set to listen on the local network.
 
 ## Features
 
-- Mirror one tab, not the whole desktop or browser window.
+- Mirror one tab, not the whole desktop or browser window. Tab audio sharing is optional and off by default.
 - Web viewer page served by ViMirror at `/viewer`, so a plain browser tab can watch and control without the extension. The host still needs the extension to capture.
 - Host approval before a viewer receives any video.
 - Optional remote control: left, middle, and right clicks, drag, wheel, keyboard, and clipboard copy, cut, and paste from the viewer.
-- Visible sharing indicator on the host tab and in the extension.
+- Visible sharing indicator on the host tab and in the extension, with host controls in the popup and side panel and a browser notification when a viewer asks to join.
+- Automatic reconnect for host and viewer, live bitrate, frame rate, resolution, round trip, and transferred stats.
 - Short room codes in the form `XXXX-XXXX`, one host and one viewer per room.
 - Peer to peer WebRTC video and control, with the signaling server built into the ViMirror GUI app and an optional relay fallback for blocked networks.
 - Shared vanilla JS core module for room codes, input validation, and coordinate mapping.
@@ -43,7 +44,7 @@ The full wire format, roles, and safety rules are documented in [docs/PROTOCOL.m
 
 ## Install
 
-You need the extension in both browser profiles and the ViMirror app open somewhere both profiles can reach.
+The host profile needs the extension to capture a tab. The viewer can use the extension in another profile, or just open the web viewer page with no extension. The ViMirror app must be open somewhere both sides can reach: the same PC by default, or a trusted local network address you choose.
 
 ### ViMirror app
 
@@ -65,7 +66,7 @@ cargo build --release -p vimirror -p vimirror-core
 
 ### Extension
 
-Download `vimirror-extension-<version>.zip` from the releases page and unzip it, or build it from source as described under [Build and test](#build-and-test). Then, in each browser profile:
+Download `vimirror-extension-<version>.zip` from the releases page and unzip it, or build it from source as described under [Build and test](#build-and-test). Then, in the host profile, and in the viewer profile only if it will use the extension instead of the web viewer:
 
 1. Open `chrome://extensions`.
 2. Turn on Developer mode.
@@ -78,14 +79,14 @@ ViMirror targets Chromium based browsers with Manifest V3 support.
 ### Host
 
 1. Open ViMirror. Its core DLL server starts with it.
-2. Open the tab you want to share and open ViMirror in that profile.
-3. Start sharing. ViMirror shows a room code such as `ABCD-EFGH`.
+2. Open the tab you want to share and open the ViMirror extension popup or side panel in that profile.
+3. Start sharing from the extension. Keep the panel open until it says Waiting for viewer, so the room is registered before you give out the code. ViMirror shows a room code such as `ABCD-EFGH`.
 4. When the viewer asks to join, approve or reject the request. No video is sent before you approve.
 5. Use the control toggle to allow or block viewer input, and stop sharing at any time. Stopping closes the peer connection, the control channel, the capture stream, and the debugger session.
 
 ### Viewer
 
-1. Open ViMirror in the viewer profile.
+1. Open the ViMirror extension in the viewer profile, or use the web viewer below.
 2. Enter the room code from the host and join.
 3. Wait for the host to approve. The mirrored tab then appears in the viewer.
 4. If the host enabled control, clicks including right-click, drag, wheel, keyboard, and clipboard input in the viewer are sent to the host tab.
@@ -101,11 +102,16 @@ The extension settings page owns the values saved in each profile:
 - **Server URL**: the exact address shown in ViMirror, for example `ws://127.0.0.1:8788` on one PC or `ws://192.168.1.20:9001` for a custom bind and port. It is saved in the extension profile. There is no silent fallback address. Saving, testing, hosting, and joining check the ViMirror health identity first, so a wrong bind address, wrong port, or a different program answering there gives a clear mismatch error.
 - **Display name**: the name shown to the other profile when a viewer asks to join.
 - **Quality**: the video quality preset requested for the mirror.
-- **Control**: whether the host accepts viewer input. The host can change this during a session.
+- **Control**: whether the host accepts viewer input by default. The host can change this during a session.
+- **Share tab audio**: send the shared tab audio with the video. Off by default.
+- **Reconnect automatically**: retry the server connection and re-register the same room after a drop.
+- **Auto-approve same viewer reconnecting**: let the same named viewer back in without a new approval prompt if they reconnect within two minutes. Turn it off if display names are not trusted.
+- **Relay fallback**: relay encoded video and control through ViMirror if peer to peer WebRTC cannot connect.
+- **ICE servers**: optional comma separated STUN or TURN URLs for WebRTC. Empty means no ICE servers are configured.
 
 ## Safety and privacy
 
-- The host must approve a viewer before any offer is sent, so no tab video leaves the host profile without explicit consent for that viewer.
+- The host must approve a viewer before any offer is sent, so no tab video leaves the host profile without explicit consent for that viewer. The one exception is the optional auto-approve reconnect setting for the same named viewer within two minutes.
 - Video and control travel peer to peer over WebRTC when possible. Relay fallback sends encoded video and control through ViMirror without storing them.
 - ViMirror binds to `127.0.0.1` by default and shows connection and room events in its app log, never signal payloads.
 - Rooms hold exactly one host and one viewer. A second host or viewer is refused, a viewer can only join a room whose host is present, the room is deleted immediately when the host stops, and signaling messages are capped at 64 KiB.
@@ -134,7 +140,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p vimirror-core
 cargo test -p vimirror --bin vimirror
-node --test tests/protocol.test.mjs tests/core.test.mjs
+node --test tests/protocol.test.mjs tests/core.test.mjs tests/approval-ux.test.mjs
 ```
 
 ## Release
