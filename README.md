@@ -13,6 +13,10 @@ Mirror one browser tab to another browser profile or a web viewer page, with app
 
 </div>
 
+## Why ViMirror exists
+
+ViMirror was built for a specific problem. One Meta Muse AI agent, working in one browser profile, needed to talk and interact with another Muse in another browser profile, or with that other profile normally, when the user instructed it and the host approved. Tailscale could connect the machines, but it could not mirror one approved tab between profiles or pass clicks and typing into it. Normal screen sharing was also the wrong shape, because the need was one tab between two profiles, not a whole desktop call. So ViMirror shares exactly that one tab, with host approval and optional control.
+
 ViMirror shares a single browser tab from a host profile to an extension viewer profile or a plain web viewer tab. Video and control travel peer to peer over WebRTC when the network allows it. The one ViMirror GUI app loads its own core DLL, which contains the signaling server, and introduces the two profiles to each other. If peer to peer is blocked, ViMirror can relay encoded video through that internal server instead, and the setting can turn that fallback off.
 
 The host approves every viewer before any video is sent, can disable control at any time, and can stop sharing instantly. It works between two profiles on one PC, or across machines when ViMirror is set to listen on the local network.
